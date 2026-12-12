@@ -1,0 +1,3 @@
+NIMA photo assessment models: https://huggingface.co/litert-community/NIMA-LiteRT
+Converted from https://github.com/idealo/image-quality-assessment
+Licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
