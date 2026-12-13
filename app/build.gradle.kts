@@ -13,8 +13,8 @@ android {
         applicationId = "com.sambhavjain.faceorbit"
         minSdk = 29
         targetSdk = 36
-        versionCode = 27
-        versionName = "1.23.0"
+        versionCode = 28
+        versionName = "1.24.0"
         ndk { abiFilters += listOf("arm64-v8a") }       // all current phones; keeps the APK small
     }
     // upload key: kept in keystore.properties + upload-key.jks next to this project (never share them)
