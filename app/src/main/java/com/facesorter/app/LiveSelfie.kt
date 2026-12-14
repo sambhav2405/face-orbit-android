@@ -199,7 +199,10 @@ fun LiveSelfie(blink: Boolean = true, onResult: (Selfie?, String) -> Unit) {
                                                     working = true
                                                     val shots = listOfNotNull(check.front, check.left, check.right)
                                                     scope.launch {
-                                                        val r = withContext(Dispatchers.Default) { makeSelfie(ctx, shots) }
+                                                        val r = withContext(Dispatchers.Default) {
+                                                            try { makeSelfie(ctx, shots) }
+                                                            catch (e: Throwable) { null to "Face check failed: ${e.message ?: e.javaClass.simpleName}" }
+                                                        }
                                                         finish(r.first, r.second)
                                                     }
                                                 }

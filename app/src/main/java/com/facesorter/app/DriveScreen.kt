@@ -56,7 +56,18 @@ fun DriveScreen(onBack: () -> Unit) {
         }
     }
     if (selfie) LiveSelfie(blink = false) { s, why -> selfie = false; look(s, why) }
-    val fromPhoto = rememberPhotoFace { s, why -> look(s, why) }
+    val fromPhoto = rememberPhotoFace { q, why ->
+        if (q == null) note = why
+        else {
+            val found = q.selfies.flatMap { s ->
+                val mine = s.searchFaces(ctx)
+                people.indices.filter { i -> mine.any { FaceEngine.dot(it, people[i].centre) >= 0.45f } }
+            }.toSet()
+            note = if (found.isEmpty()) "This face was not found in this folder." else ""
+            if (q.selfies.size >= 2) { mode = if (q.together) "together" else "any"; DriveState.mode = mode }
+            pick(found)
+        }
+    }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Drive link") }, navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }) },

@@ -74,7 +74,7 @@ fun photoMonths(ctx: Context): Map<String, String> {
 /** Groups faces that don't belong to a saved person yet. No limit on people; very rare or tiny faces are left out. */
 fun findEveryone(ctx: Context, store: PeopleStore, cache: EmbCache, keys: List<String>, thr: Float, engine: FaceEngine,
                  progress: (String, Int, Int) -> Unit = { _, _, _ -> }): Int {
-    val grouper = FaceGrouper(thr + 0.02f)
+    val grouper = FaceGrouper(maxOf(thr + 0.05f, 0.45f))
     val known = store.people.toList()
     for ((n, key) in keys.withIndex()) {
         if (ScanState.cancel) return 0
@@ -94,17 +94,19 @@ fun findEveryone(ctx: Context, store: PeopleStore, cache: EmbCache, keys: List<S
     for ((n, g) in groups.withIndex()) {
         if (ScanState.cancel) break
         progress("Making albums", n, groups.size)
-        val img = ImageIO.load(ctx, Gallery.keyToUri(g.bestKey), 1280) ?: continue
-        val c = g.centroid
-        val face = engine.facesWithEmbeddings(img).maxByOrNull { FaceEngine.dot(it.emb, c) } ?: continue
-        val id = UUID.randomUUID().toString()
-        val thumb = File(ctx.filesDir, "thumb_$id.jpg")
-        ImageIO.saveBitmap(ImageIO.faceBitmap(img, face.face, 192), thumb)
-        val p = Person(id, "Person ${++number}", c, thumb.absolutePath)
-        p.matches.addAll(g.keys)
-        store.people.add(p)
-        added++
-        if (added % 25 == 0) store.save()
+        try {
+            val img = ImageIO.load(ctx, Gallery.keyToUri(g.bestKey), 1280) ?: continue
+            val c = g.centroid
+            val face = engine.facesWithEmbeddings(img).maxByOrNull { FaceEngine.dot(it.emb, c) } ?: continue
+            val id = UUID.randomUUID().toString()
+            val thumb = File(ctx.filesDir, "thumb_$id.jpg")
+            ImageIO.saveBitmap(ImageIO.faceBitmap(img, face.face, 192), thumb)
+            val p = Person(id, "Person ${++number}", c, thumb.absolutePath)
+            p.matches.addAll(g.keys)
+            store.people.add(p)
+            added++
+            if (added % 25 == 0) store.save()
+        } catch (_: Throwable) { }
     }
     store.save()
     return added

@@ -88,15 +88,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Updater.check(this, "face-orbit-android", "FaceOrbit.apk")
         if (savedInstanceState == null) takeInvite(intent)
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = true; isAppearanceLightNavigationBars = true }
         setContent {
             MaterialTheme(colorScheme = AppColors, shapes = AppShapes, typography = AppType) { Surface(Modifier.fillMaxSize()) { App() } }
         }
-    }
-    override fun onResume() {
-        super.onResume()
-        Updater.check(this, "face-orbit-android", "FaceOrbit.apk")
     }
 }
 
@@ -180,9 +177,10 @@ fun App() {
     }
 
     var openId by remember { mutableStateOf<String?>(null) }
+    var openWithIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var category by remember { mutableStateOf<Category?>(null) }
     var use by remember { mutableStateOf<Use?>(null) }
-    BackHandler(enabled = openId != null) { openId = null }
+    BackHandler(enabled = openId != null) { openId = null; openWithIds = emptySet() }
 
     category?.let { c -> CategoryScreen(c) { category = null }; return }
     use?.let { u -> SuggestScreen(u) { use = null }; return }
@@ -201,7 +199,12 @@ fun App() {
         label = "screen",
     ) { id ->
         val person = people.firstOrNull { it.id == id }
-        if (person != null) PersonScreen(person, people, store, onChanged = { people = store.people.toList() }, onBack = { openId = null })
+        if (person != null) PersonScreen(
+            person, people, store,
+            onChanged = { people = store.people.toList() },
+            onBack = { openId = null; openWithIds = emptySet() },
+            initialWithIds = openWithIds,
+        )
         else Scaffold(
             topBar = { CenterAlignedTopAppBar(title = { Text(listOf("Face Orbit", "People", "Scan", "Best & clean", "Groups")[tab], fontWeight = FontWeight.SemiBold) }) },
             bottomBar = {
@@ -220,8 +223,8 @@ fun App() {
                     label = "tabs",
                 ) { t ->
                     if (t == 0) HomeTab(people, ui, onTab = { tab = it }, onDrive = { drive = true }, onWords = { words = true })
-                    else if (t == 1) PeopleTab(people, store, ui, onChanged = { people = store.people.toList() }, onOpen = { openId = it.id }, scope)
-                    else if (t == 2) ScanTab(people, ui)
+                    else if (t == 1) PeopleTab(people, store, ui, onChanged = { people = store.people.toList() }, onOpen = { p, with -> openWithIds = with; openId = p.id }, scope)
+                    else if (t == 2) ScanTab(people, ui, store, onChanged = { people = store.people.toList() })
                     else if (t == 3) SmartTab(ui, onOpen = { category = it }, onSuggest = { use = it })
                     else GroupsTab(pendingInvite.value, onInviteUsed = { pendingInvite.value = null }, onOpen = { group = it })
                 }
@@ -280,7 +283,7 @@ private fun HomeTab(people: List<Person>, ui: ScanUi, onTab: (Int) -> Unit, onDr
 // ------------------------------------------------------------------------------------------------ People
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onChanged: () -> Unit, onOpen: (Person) -> Unit, scope: kotlinx.coroutines.CoroutineScope) {
+private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onChanged: () -> Unit, onOpen: (Person, Set<String>) -> Unit, scope: kotlinx.coroutines.CoroutineScope) {
     val ctx = LocalContext.current
     var showAdd by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -299,6 +302,8 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
     var canUndo by remember { mutableStateOf(false) }
     var mySelfie by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
+    var multiSearchTitle by remember { mutableStateOf<String?>(null) }
+    var multiSearchPeople by remember { mutableStateOf<List<Person>>(emptyList()) }
     if (mySelfie) LiveSelfie(blink = false) { s, why ->
         mySelfie = false
         if (s == null) { if (why.isNotEmpty()) msg = why }
@@ -308,21 +313,35 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
                 val me = withContext(Dispatchers.Default) { findMe(ctx, store, s) }
                 finding = false
                 onChanged()
-                if (me.matches.isNotEmpty()) onOpen(me)
+                if (me.matches.isNotEmpty()) onOpen(me, emptySet())
                 else msg = "No photos found yet. Open Scan, press Start once, then your photos appear under Me."
             }
         }
     }
-    val fromPhoto = rememberPhotoFace { s, why ->
-        if (s == null) { if (why.isNotEmpty()) msg = why }
+    val fromPhoto = rememberPhotoFace { q, why ->
+        if (q == null) { if (why.isNotEmpty()) msg = why }
         else {
             finding = true
             scope.launch {
-                val found = withContext(Dispatchers.Default) { findMe(ctx, store, s, "Searched person") }
+                val res = withContext(Dispatchers.Default) { findFromPhoto(ctx, store, q) }
                 finding = false
                 onChanged()
-                if (found.matches.isNotEmpty()) onOpen(found)
-                else msg = "No photos of this person yet. Open Scan, press Start once, then try again."
+                if (!res.hasCache) {
+                    msg = "Your gallery has not been scanned yet. Open Scan, tap Start sorting once, then try again."
+                } else if (res.people.size == 1) {
+                    val found = res.people[0]
+                    if (found.matches.isNotEmpty()) onOpen(found, emptySet())
+                    else msg = "No matching photos found for this face yet. Try another clear front photo."
+                } else if (res.people.size >= 2) {
+                    if (q.together && res.togetherCount > 0) {
+                        onOpen(res.people[0], res.people.drop(1).map { it.id }.toSet())
+                    } else {
+                        multiSearchTitle = if (q.together) "No photos with all ${res.people.size} together" else "People found separately"
+                        multiSearchPeople = res.people
+                    }
+                } else {
+                    msg = "No faces matched in scanned photos."
+                }
             }
         }
     }
@@ -376,7 +395,7 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
                     Modifier.animateItem().clip(RoundedCornerShape(18.dp))
                         .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                         .combinedClickable(
-                            onClick = { if (marked.isEmpty()) onOpen(p) else marked = if (on) marked - p.id else marked + p.id },
+                            onClick = { if (marked.isEmpty()) onOpen(p, emptySet()) else marked = if (on) marked - p.id else marked + p.id },
                             onLongClick = { if (!ui.running) marked = if (on) marked - p.id else marked + p.id },
                         ).padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -488,22 +507,56 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
         )
     }
+
+    multiSearchTitle?.let { title ->
+        AlertDialog(
+            onDismissRequest = { multiSearchTitle = null },
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Tap a person below to view their photos:", style = MaterialTheme.typography.bodySmall)
+                    multiSearchPeople.forEach { p ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { multiSearchTitle = null; onOpen(p, emptySet()) }
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AsyncImage(File(p.thumb), null, Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, style = MaterialTheme.typography.titleSmall)
+                                Text("${p.matches.size} photos found", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { multiSearchTitle = null; onOpen(p, emptySet()) }) { Text("Open") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { multiSearchTitle = null }) { Text("Done") } },
+        )
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ Scan
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ScanTab(people: List<Person>, ui: ScanUi) {
+private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     var mode by remember { mutableStateOf("gallery") }          // gallery | album | picked
     var album by remember { mutableStateOf<String?>(null) }
     var albums by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
     var menu by remember { mutableStateOf(false) }
-    var thr by remember { mutableFloatStateOf(0.40f) }
+    var thr by remember { mutableFloatStateOf(0.43f) }
     var picked by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var granted by remember { mutableStateOf(hasMedia(ctx)) }
     var everyone by remember { mutableStateOf(true) }
     var more by rememberSaveable { mutableStateOf(false) }
+    var confirmResort by remember { mutableStateOf(false) }
+    var keepNamed by remember { mutableStateOf(true) }
+    var clearFaceCache by remember { mutableStateOf(false) }
 
     val pickScan = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { picked = it }
     fun start() {
@@ -571,6 +624,17 @@ private fun ScanTab(people: List<Person>, ui: ScanUi) {
                 ProgressCard(ui.phase, ui.done, ui.total, { ctx.startService(Intent(ctx, ScanService::class.java).setAction("STOP")) })
             }
         }
+        if (!ui.running && (people.isNotEmpty() || FaceModel.file(ctx, "emb_cache.bin").exists())) item {
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = everyone || people.isNotEmpty(),
+                onClick = { confirmResort = true },
+            ) {
+                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Re-sort everything from scratch")
+            }
+        }
         if (!ui.running && (ui.message.isNotEmpty() || ui.perPerson.isNotEmpty())) item {
             Card(Modifier.fillMaxWidth().animateItem()) {
                 Column(Modifier.padding(16.dp)) {
@@ -587,6 +651,53 @@ private fun ScanTab(people: List<Person>, ui: ScanUi) {
             TextButton(onClick = { FaceModel.file(ctx, "emb_cache.bin").delete(); Toast.makeText(ctx, "Scan memory cleared", Toast.LENGTH_SHORT).show() }, enabled = !ui.running) { Text("Clear scan memory (re-read all faces next time)") }
         }
     }
+
+    if (confirmResort) AlertDialog(
+        onDismissRequest = { confirmResort = false },
+        title = { Text("Re-sort from scratch?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Clears old sorted groups and sorts every photo cleanly from the start. Tip: raise Match strictness (${"%.2f".format(thr)}) in Advanced options if look-alikes got mixed.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Keep people I named", style = MaterialTheme.typography.titleSmall)
+                        Text("Only clears auto-numbered people (Person 1, 2…).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(keepNamed, { keepNamed = it })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Re-read every photo file", style = MaterialTheme.typography.titleSmall)
+                        Text("Slower (full scan), best if faces were scanned poorly earlier.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(clearFaceCache, { clearFaceCache = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                confirmResort = false
+                store.load()
+                store.people.toList().forEach { person ->
+                    val isAuto = person.name.startsWith("Person ") || person.name == "Me" || person.name == "Searched person" || person.name.startsWith("Search ") || person.name.startsWith("Search: ")
+                    if (!keepNamed || isAuto) {
+                        store.remove(person)
+                    } else {
+                        person.matches.clear()
+                        person.added.clear()
+                    }
+                }
+                store.save()
+                if (clearFaceCache) FaceModel.file(ctx, "emb_cache.bin").delete()
+                onChanged()
+                if (mode != "picked" && !hasMedia(ctx)) perm.launch(mediaPermission()) else start()
+            }) { Text("Re-sort now") }
+        },
+        dismissButton = { TextButton(onClick = { confirmResort = false }) { Text("Cancel") } },
+    )
 }
 
 

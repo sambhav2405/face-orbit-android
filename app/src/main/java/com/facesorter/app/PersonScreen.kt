@@ -6,6 +6,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -31,7 +33,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -39,12 +46,23 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun PersonScreen(p: Person, people: List<Person>, store: PeopleStore, onChanged: () -> Unit, onBack: () -> Unit) {
+fun PersonScreen(
+    p: Person,
+    people: List<Person>,
+    store: PeopleStore,
+    onChanged: () -> Unit,
+    onBack: () -> Unit,
+    initialWithIds: Set<String> = emptySet(),
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf("All") }
     var month by remember { mutableStateOf<String?>(null) }
-    var withIds by remember { mutableStateOf(setOf<String>()) }
+    var withIds by remember(p.id, initialWithIds) { mutableStateOf(initialWithIds) }
+    var withQuery by remember { mutableStateOf("") }
+    var showWithSearch by remember { mutableStateOf(false) }
+    var showPeoplePicker by remember { mutableStateOf(false) }
+    var pickerSearch by remember { mutableStateOf("") }
     var counts by remember { mutableStateOf(emptyMap<String, Int>()) }
     var quality by remember { mutableStateOf(emptyMap<String, Float>()) }
     var months by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -60,6 +78,18 @@ fun PersonScreen(p: Person, people: List<Person>, store: PeopleStore, onChanged:
     var moving by remember { mutableStateOf(false) }
     var splitting by remember { mutableStateOf(false) }
 
+    val baseWithKeys = remember(p.matches.size, people, withIds) {
+        val others = people.filter { it.id in withIds }.map { it.matches.toHashSet() }
+        p.matches.filter { k -> others.all { k in it } }.toHashSet()
+    }
+    val coPeople = remember(p.id, people, withIds, baseWithKeys) {
+        people.filter { it.id != p.id }
+            .map { o ->
+                val sharedNow = o.matches.count { it in baseWithKeys }
+                Triple(o, sharedNow, o.id in withIds)
+            }
+            .sortedWith(compareByDescending<Triple<Person, Int, Boolean>> { it.third }.thenByDescending { it.second }.thenByDescending { it.first.matches.size })
+    }
     val keys = remember(p.matches.size, filter, month, withIds, counts, quality, months) {
         val others = people.filter { it.id in withIds }
         val base = p.matches.toList().reversed().filter { k ->
@@ -80,6 +110,9 @@ fun PersonScreen(p: Person, people: List<Person>, store: PeopleStore, onChanged:
                 title = { Text(if (selecting) "${selected.size} selected" else "${p.name} · ${keys.size}") },
                 navigationIcon = { IconButton(onClick = { if (selecting) selected = emptySet() else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
+                    if (people.size > 1) IconButton(onClick = { pickerSearch = ""; showPeoplePicker = true }) {
+                        Icon(Icons.Default.People, "Photos with other people")
+                    }
                     if (keys.isNotEmpty()) IconButton(onClick = { selected = if (selected.size == keys.size) emptySet() else keys.toSet() }) { Icon(Icons.Default.SelectAll, "Select all") }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                     DropdownMenu(menu, { menu = false }) {
@@ -117,8 +150,44 @@ fun PersonScreen(p: Person, people: List<Person>, store: PeopleStore, onChanged:
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (f in listOf("All", "Best", "Single", "Group")) FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) })
-                    people.filter { it.id != p.id }.sortedByDescending { it.matches.size }.take(20).forEach { o ->
-                        FilterChip(selected = o.id in withIds, onClick = { withIds = if (o.id in withIds) withIds - o.id else withIds + o.id }, label = { Text("With ${o.name}") })
+                    if (people.size > 1) {
+                        FilterChip(
+                            selected = withIds.isNotEmpty(),
+                            onClick = { pickerSearch = ""; showPeoplePicker = true },
+                            leadingIcon = { Icon(Icons.Default.People, null, Modifier.size(18.dp)) },
+                            label = { Text(if (withIds.isEmpty()) "Together with..." else "Together (${withIds.size})") },
+                        )
+                        FilterChip(
+                            selected = showWithSearch,
+                            onClick = { showWithSearch = !showWithSearch; if (!showWithSearch) withQuery = "" },
+                            leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) },
+                            label = { Text("Search person") },
+                        )
+                    }
+                    val chipList = remember(coPeople, withQuery) {
+                        val q = withQuery.trim()
+                        val filtered = if (q.isEmpty()) coPeople.filter { it.third || it.second > 0 }.ifEmpty { coPeople }
+                        else coPeople.filter { it.first.name.contains(q, ignoreCase = true) }
+                        filtered.take(25)
+                    }
+                    chipList.forEach { (o, shared, on) ->
+                        FilterChip(
+                            selected = on,
+                            onClick = { withIds = if (on) withIds - o.id else withIds + o.id },
+                            leadingIcon = {
+                                AsyncImage(
+                                    java.io.File(o.thumb), null,
+                                    Modifier.size(20.dp).clip(CircleShape),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            },
+                            label = { Text(if (shared > 0) "With ${o.name} ($shared)" else "With ${o.name}") },
+                        )
+                    }
+                }
+                if (showWithSearch && people.size > 1) {
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                        SearchField(withQuery, { withQuery = it }, "Type person name or number")
                     }
                 }
                 if (monthList.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,6 +278,107 @@ fun PersonScreen(p: Person, people: List<Person>, store: PeopleStore, onChanged:
             }
         },
         confirmButton = {}, dismissButton = { TextButton(onClick = { merging = false }) { Text("Cancel") } })
+
+    if (showPeoplePicker) Dialog(
+        onDismissRequest = { showPeoplePicker = false },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val visiblePeople = remember(coPeople, pickerSearch) {
+            val q = pickerSearch.trim()
+            if (q.isEmpty()) coPeople else coPeople.filter { it.first.name.contains(q, ignoreCase = true) }
+        }
+        Surface(
+            Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.90f),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 8.dp,
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { showPeoplePicker = false }) { Icon(Icons.Default.Close, "Close") }
+                    Column(Modifier.weight(1f)) {
+                        Text("Photos of ${p.name} with…", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (withIds.isEmpty()) "Tap one or more faces below" else "${keys.size} combined photos (${withIds.size} selected)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (withIds.isNotEmpty()) TextButton(onClick = { withIds = emptySet() }) { Text("Clear") }
+                }
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    SearchField(pickerSearch, { pickerSearch = it }, "Search person by name or number")
+                }
+                if (visiblePeople.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("No matching people found", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        GridCells.Adaptive(96.dp),
+                        Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        items(visiblePeople, key = { it.first.id }) { (o, shared, on) ->
+                            Column(
+                                Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                    .clickable { withIds = if (on) withIds - o.id else withIds + o.id }
+                                    .padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box {
+                                    AsyncImage(
+                                        java.io.File(o.thumb), null,
+                                        Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape)
+                                            .then(if (on) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                    if (on) {
+                                        Box(
+                                            Modifier.align(Alignment.BottomEnd).padding(4.dp).size(22.dp)
+                                                .clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(o.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                Text(
+                                    if (shared > 0) "$shared together" else "${o.matches.size} photos",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (shared > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (shared > 0) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
+                }
+                Surface(tonalElevation = 4.dp) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (withIds.isNotEmpty()) {
+                            Button(onClick = { showPeoplePicker = false }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Show ${keys.size} combined photos")
+                            }
+                        } else {
+                            OutlinedButton(onClick = { showPeoplePicker = false }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Done")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Opens the phone's gallery app straight away; Android only asks "which app" if none of the usual ones is there. */

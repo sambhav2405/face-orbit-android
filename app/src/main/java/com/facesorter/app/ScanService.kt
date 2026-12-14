@@ -49,12 +49,8 @@ object Engines {
         else big ?: FaceEngine(asset(ctx, "det_500m.onnx"), ByteArray(0), threads(), FaceModel.model(ctx).absolutePath).also { big = it }
 }
 
-/** How many photos are read at the same time: two on a phone with 8 cores and 6 GB or more. */
-private fun readerCount(ctx: Context): Int {
-    val mem = ActivityManager.MemoryInfo()
-    ctx.getSystemService(ActivityManager::class.java).getMemoryInfo(mem)
-    return if (Runtime.getRuntime().availableProcessors() >= 8 && mem.totalMem / 1e9f >= 5.5f) 2 else 1
-}
+/** Run one ONNX inference worker at a time while IO pre-decodes images, avoiding concurrent OrtSession / OOM spikes. */
+private fun readerCount(ctx: Context): Int = 1
 
 private class Item(val key: String, val uri: Uri, val name: String, val mime: String)
 private class Loaded(val item: Item, val rgb: com.facesorter.core.Rgb?)

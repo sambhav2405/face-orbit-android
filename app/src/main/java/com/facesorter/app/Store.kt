@@ -91,6 +91,7 @@ class EmbCache(ctx: Context, fast: Boolean = false) {
                 while (true) {
                     val key = try { inp.readUTF() } catch (e: java.io.EOFException) { break }
                     val n = inp.readInt()
+                    if (n !in 0..200) throw java.io.EOFException("corrupt face count")
                     map[key] = List(n) { CachedFace(inp.readFloat(), inp.readFloat(), FloatArray(512) { inp.readFloat() }) }
                 }
             }
@@ -147,7 +148,9 @@ object ImageIO {
                 val big = max(bmp.width, bmp.height)
                 if (big > maxSide) {
                     val s = maxSide.toFloat() / big
-                    bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt().coerceAtLeast(1), (bmp.height * s).toInt().coerceAtLeast(1), true)
+                    val scaled = Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt().coerceAtLeast(1), (bmp.height * s).toInt().coerceAtLeast(1), true)
+                    if (scaled !== bmp) bmp.recycle()
+                    bmp = scaled
                 }
                 val orient = cr.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
                     ?: ExifInterface.ORIENTATION_NORMAL
@@ -168,7 +171,7 @@ object ImageIO {
             ExifInterface.ORIENTATION_TRANSVERSE -> { m.postRotate(-90f); m.postScale(-1f, 1f) }
             else -> return b
         }
-        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true).also { if (it !== b) b.recycle() }
     }
 
     fun toRgb(b: Bitmap): Rgb {
@@ -196,9 +199,10 @@ object ImageIO {
         val side = (max(f.width, f.height) * 1.6f).toInt().coerceAtLeast(40)
         val cx = ((f.x1 + f.x2) / 2).toInt(); val cy = ((f.y1 + f.y2) / 2).toInt()
         val l = (cx - side / 2).coerceIn(0, max(0, img.w - 1)); val t = (cy - side / 2).coerceIn(0, max(0, img.h - 1))
-        val cw = minOf(side, img.w - l); val ch = minOf(side, img.h - t)
+        val cw = minOf(side, img.w - l).coerceAtLeast(1); val ch = minOf(side, img.h - t).coerceAtLeast(1)
         val crop = Bitmap.createBitmap(full, l, t, cw, ch)
-        return Bitmap.createScaledBitmap(crop, size, size, true)
+        full.recycle()
+        return Bitmap.createScaledBitmap(crop, size, size, true).also { if (it !== crop) crop.recycle() }
     }
 }
 

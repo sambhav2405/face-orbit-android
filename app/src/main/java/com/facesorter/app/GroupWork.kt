@@ -179,6 +179,59 @@ fun facesFromCrops(ctx: Context, crops: List<ByteArray>, engine: FaceEngine = En
     return faces.takeIf { it.isNotEmpty() && samePerson(it) }
 }
 
+data class PhotoSearchResult(val people: List<Person>, val togetherCount: Int, val hasCache: Boolean)
+
+private fun bestMatchKeys(
+    ctx: Context,
+    cache: EmbCache,
+    existing: Set<String>?,
+    targets: List<Person>,
+    singleExpand: Boolean,
+) {
+    if (targets.size == 1) {
+        val me = targets[0]
+        if (singleExpand) {
+            me.more.addAll(
+                cache.map.filterKeys { existing == null || !it.startsWith("m:") || it in existing }
+                    .values.flatten().filter { it.widthFrac >= 0.04f && me.sim(it.emb) >= 0.56f }
+                    .sortedByDescending { me.sim(it.emb) }.take(4).map { it.emb }
+            )
+        }
+        me.matches.addAll(
+            cache.map.filter { (key, faces) ->
+                (existing == null || !key.startsWith("m:") || key in existing) &&
+                    faces.any { it.widthFrac >= 0.03f && me.sim(it.emb) >= 0.38f }
+            }.keys.sortedByDescending { it.removePrefix("m:").toLongOrNull() ?: 0L }
+        )
+        return
+    }
+    // Multi-person query: assign each face in a photo to at most one searched person so 1 face never satisfies 2 look-alikes.
+    val perTarget = Array(targets.size) { ArrayList<String>() }
+    val keys = cache.map.keys.filter { existing == null || !it.startsWith("m:") || it in existing }
+        .sortedByDescending { it.removePrefix("m:").toLongOrNull() ?: 0L }
+    for (key in keys) {
+        val faces = cache.map[key].orEmpty().filter { it.widthFrac >= 0.03f }
+        if (faces.isEmpty()) continue
+        val pairs = ArrayList<Triple<Float, Int, Int>>()
+        for (ti in targets.indices) for (fi in faces.indices) {
+            val s = targets[ti].sim(faces[fi].emb)
+            if (s >= 0.38f) pairs.add(Triple(s, ti, fi))
+        }
+        if (pairs.isEmpty()) continue
+        pairs.sortByDescending { it.first }
+        val usedT = BooleanArray(targets.size)
+        val usedF = BooleanArray(faces.size)
+        for ((_, ti, fi) in pairs) {
+            if (!usedT[ti] && !usedF[fi]) {
+                usedT[ti] = true
+                usedF[fi] = true
+                perTarget[ti].add(key)
+            }
+        }
+    }
+    targets.forEachIndexed { idx, p -> p.matches.addAll(perTarget[idx]) }
+}
+
 /** My own album, from a selfie: looks through the faces already read on this phone (nothing leaves the phone). */
 fun findMe(ctx: Context, store: PeopleStore, selfie: Selfie, name: String = "Me"): Person {
     store.load()
@@ -191,15 +244,39 @@ fun findMe(ctx: Context, store: PeopleStore, selfie: Selfie, name: String = "Me"
     me.more.addAll(own.drop(1))
     val cache = EmbCache(ctx)
     val existing = if (hasMedia(ctx)) Gallery.images(ctx, null).map { it.key }.toSet() else null
-    // one picture describes a face only from one side: very close matches become extra examples, then we look again
-    if (selfie.faces.size == 1) me.more.addAll(cache.map.filterKeys { existing == null || !it.startsWith("m:") || it in existing }
-        .values.flatten().filter { it.widthFrac >= 0.05f && me.sim(it.emb) >= 0.62f }
-        .sortedByDescending { me.sim(it.emb) }.take(5).map { it.emb })
-    me.matches.addAll(cache.map.filter { (key, faces) ->
-        (existing == null || !key.startsWith("m:") || key in existing) && faces.any { it.widthFrac >= 0.03f && me.sim(it.emb) >= 0.42f }
-    }.keys.sortedByDescending { it.removePrefix("m:").toLongOrNull() ?: 0L })
+    bestMatchKeys(ctx, cache, existing, listOf(me), singleExpand = selfie.faces.size == 1)
     store.add(me)
     return me
+}
+
+/** Find 1 or more people from a picked photo, matching either together or separately against scanned faces. */
+fun findFromPhoto(ctx: Context, store: PeopleStore, query: PhotoFaceQuery): PhotoSearchResult {
+    store.load()
+    store.people.filter { it.name == "Searched person" || it.name.startsWith("Search ") || it.name.startsWith("Search: ") }
+        .forEach { store.remove(it) }
+    val known = store.people.filter { it.name != "Me" }
+    val created = query.selfies.mapIndexed { idx, selfie ->
+        val id = java.util.UUID.randomUUID().toString()
+        val thumb = File(ctx.filesDir, "thumb_$id.jpg")
+        ImageIO.saveBitmap(selfie.preview, thumb)
+        val own = selfie.searchFaces(ctx)
+        val firstEmb = own.firstOrNull() ?: FloatArray(512)
+        val existingMatch = known.maxByOrNull { it.sim(firstEmb) }?.takeIf { it.sim(firstEmb) >= 0.52f }
+        val label = when {
+            query.selfies.size == 1 -> existingMatch?.let { "Search: ${it.name}" } ?: "Searched person"
+            existingMatch != null -> "Search: ${existingMatch.name}"
+            else -> "Search ${idx + 1}"
+        }
+        Person(id, label, firstEmb, thumb.absolutePath).also { it.more.addAll(own.drop(1)) }
+    }
+    val cache = EmbCache(ctx)
+    val existing = if (hasMedia(ctx)) Gallery.images(ctx, null).map { it.key }.toSet() else null
+    bestMatchKeys(ctx, cache, existing, created, singleExpand = created.size == 1 && query.selfies[0].faces.size == 1)
+    created.forEach { store.add(it) }
+    val togetherCount = if (created.size >= 2) {
+        created[0].matches.count { k -> created.drop(1).all { k in it.matches } }
+    } else created.firstOrNull()?.matches?.size ?: 0
+    return PhotoSearchResult(created, togetherCount, cache.map.isNotEmpty())
 }
 
 /** Sends photos to a group: faces are read here once, so the server and the other phones do no heavy work. */
