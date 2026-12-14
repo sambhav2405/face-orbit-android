@@ -410,10 +410,18 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
             item(span = full) { Spacer(Modifier.height(72.dp)) }
         }
         if (marked.isNotEmpty()) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), tonalElevation = 8.dp) {
-            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${marked.size} selected", Modifier.weight(1f))
                 TextButton(onClick = { marked = emptySet() }) { Text("Cancel") }
                 if (marked.size == 1) TextButton(enabled = !ui.running, onClick = { confirmDelete = people.firstOrNull { it.id in marked }; marked = emptySet() }) { Text("Remove") }
+                OutlinedButton(
+                    enabled = !ui.running && people.any { it.id in marked && it.matches.isNotEmpty() },
+                    onClick = {
+                        val keys = people.filter { it.id in marked }.flatMap { it.matches }.distinct()
+                        if (keys.size > 100) Toast.makeText(ctx, "Sharing first 100 photos", Toast.LENGTH_SHORT).show()
+                        shareImages(ctx, keys.take(100), whatsapp = false)
+                    },
+                ) { Text("Share") }
                 Button(enabled = marked.size >= 2 && !ui.running, onClick = { confirmMerge = true }) { Text("Join into one") }
             }
         }

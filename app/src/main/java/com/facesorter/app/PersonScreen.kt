@@ -110,6 +110,11 @@ fun PersonScreen(
                 title = { Text(if (selecting) "${selected.size} selected" else "${p.name} · ${keys.size}") },
                 navigationIcon = { IconButton(onClick = { if (selecting) selected = emptySet() else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
+                    if (selecting) IconButton(onClick = {
+                        val list = targets()
+                        if (list.size > 100) Toast.makeText(ctx, "Sharing first 100 selected photos", Toast.LENGTH_SHORT).show()
+                        shareImages(ctx, list.take(100), whatsapp = false)
+                    }) { Icon(Icons.Default.Share, "Share selected photos") }
                     if (people.size > 1) IconButton(onClick = { pickerSearch = ""; showPeoplePicker = true }) {
                         Icon(Icons.Default.People, "Photos with other people")
                     }

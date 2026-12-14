@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SelectAll
@@ -396,7 +397,14 @@ fun CategoryScreen(category: Category, onBack: () -> Unit) {
         topBar = {
             TopAppBar(title = { Text(if (selected.isEmpty()) "${category.title} · ${list.size}" else "${selected.size} selected") },
                 navigationIcon = { IconButton(onClick = { if (selected.isNotEmpty()) selected = emptySet() else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = { IconButton(onClick = { selected = if (selected.size == list.size) emptySet() else list.toSet() }) { Icon(Icons.Default.SelectAll, "Select all") } })
+                actions = {
+                    if (selected.isNotEmpty()) IconButton(onClick = {
+                        val picked = list.filter { it in selected }
+                        if (picked.size > 100) Toast.makeText(ctx, "Sharing first 100 selected photos", Toast.LENGTH_SHORT).show()
+                        shareImages(ctx, picked.take(100), whatsapp = false)
+                    }) { Icon(Icons.Default.Share, "Share selected photos") }
+                    IconButton(onClick = { selected = if (selected.size == list.size) emptySet() else list.toSet() }) { Icon(Icons.Default.SelectAll, "Select all") }
+                })
         },
         bottomBar = {
             if (selected.isNotEmpty()) PhotoActions(list.filter { it in selected }) { gone -> keys = list.filter { it !in gone }; selected = emptySet() }

@@ -2,15 +2,24 @@ package com.facesorter.app
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -114,7 +123,7 @@ object TextIndex {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TextSearchScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -123,6 +132,7 @@ fun TextSearchScreen(onBack: () -> Unit) {
     var screenshotsOnly by rememberSaveable { mutableStateOf(true) }
     var open by remember { mutableStateOf<Int?>(null) }
     var results by remember { mutableStateOf(emptyList<String>()) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
     var allowed by remember { mutableStateOf(hasMedia(ctx)) }
     var ready by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
@@ -131,15 +141,43 @@ fun TextSearchScreen(onBack: () -> Unit) {
     LaunchedEffect(query, ready, ui.running, ui.done / 20) {
         results = withContext(Dispatchers.Default) { TextIndex.search(query) }
     }
-    open?.let { at -> Viewer(results, at) { open = null }; return }
-    BackHandler { onBack() }
+    val shown = remember(results) { results.take(300) }
+    LaunchedEffect(shown) { selected = selected.intersect(shown.toSet()) }
+    val selecting = selected.isNotEmpty()
+    open?.let { at -> Viewer(shown, at) { open = null }; return }
+    BackHandler { if (selecting) selected = emptySet() else onBack() }
 
     fun read() {
         if (!allowed) ask.launch(mediaPermission())
         else ContextCompat.startForegroundService(ctx, Intent(ctx, ScanService::class.java).putExtra("mode", "text").putExtra("screenshots", screenshotsOnly))
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Text search") }, navigationIcon = { TextButton(onClick = onBack) { Text("Back") } }) }) { pad ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (selecting) "${selected.size} selected" else "Text search") },
+                navigationIcon = { TextButton(onClick = { if (selecting) selected = emptySet() else onBack() }) { Text(if (selecting) "Cancel" else "Back") } },
+                actions = {
+                    if (selecting) IconButton(onClick = {
+                        val picked = shown.filter { it in selected }
+                        if (picked.size > 100) Toast.makeText(ctx, "Sharing first 100 selected photos", Toast.LENGTH_SHORT).show()
+                        shareImages(ctx, picked.take(100), whatsapp = false)
+                    }) { Icon(Icons.Default.Share, "Share selected photos") }
+                    if (shown.isNotEmpty()) IconButton(onClick = {
+                        selected = if (selected.size == shown.size) emptySet() else shown.toSet()
+                    }) { Icon(Icons.Default.SelectAll, "Select all") }
+                },
+            )
+        },
+        bottomBar = {
+            AnimatedVisibility(selecting, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+                PhotoActions(shown.filter { it in selected }) { gone ->
+                    results = results.filter { it !in gone }
+                    selected = emptySet()
+                }
+            }
+        },
+    ) { pad ->
         LazyVerticalGrid(GridCells.Adaptive(110.dp), Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -161,15 +199,33 @@ fun TextSearchScreen(onBack: () -> Unit) {
                     if (query.isNotBlank() && results.isNotEmpty()) Text("${results.size} found", style = MaterialTheme.typography.titleSmall)
                 }
             }
-            if (results.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 if (query.isBlank()) EmptyState(Icons.Default.Search, "Find any picture by its words",
                     "Read your pictures once, then type. Hindi and English are read on this phone; nothing is uploaded.")
                 else EmptyState(Icons.Default.Search, "Nothing found",
                     if (ui.running) "Still reading. Results appear here as more pictures are read." else "Try one word, or read All photos.")
             }
-            itemsIndexed(results.take(300)) { i, key ->
-                AsyncImage(Gallery.keyToUri(key), null, Modifier.fillMaxWidth().aspectRatio(0.72f).clip(MaterialTheme.shapes.small).clickable { open = i },
-                    contentScale = ContentScale.Crop)
+            itemsIndexed(shown) { i, key ->
+                val on = key in selected
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(0.72f).clip(MaterialTheme.shapes.small)
+                        .combinedClickable(
+                            onClick = { if (selecting) selected = if (on) selected - key else selected + key else open = i },
+                            onLongClick = { selected = if (on) selected - key else selected + key },
+                        ),
+                ) {
+                    AsyncImage(Gallery.keyToUri(key), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    if (on) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)))
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp)
+                                .background(MaterialTheme.colorScheme.primary, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
         }
     }

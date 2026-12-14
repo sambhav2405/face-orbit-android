@@ -1,5 +1,7 @@
 package com.facesorter.app
 
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.Icons
@@ -30,9 +32,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -61,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.facesorter.core.GroupApi
 import com.facesorter.core.GroupCrypto
@@ -73,9 +78,35 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 
 private fun toast(ctx: Context, text: String) = Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
 private fun bitmapOf(bytes: ByteArray): Bitmap? = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+
+private fun writeShareImage(ctx: Context, id: String, bytes: ByteArray): Uri {
+    val dir = File(ctx.cacheDir, "group_share").apply { mkdirs() }
+    val safeId = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+    val f = File(dir, "$safeId.jpg")
+    f.writeBytes(bytes)
+    return FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+}
+
+private fun shareGroupUris(ctx: Context, uris: List<Uri>, whatsapp: Boolean) {
+    if (uris.isEmpty()) return
+    val i = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+        type = "image/*"
+        if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris[0]) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        clipData = ClipData.newRawUri(null, uris[0]).also { c -> uris.drop(1).forEach { c.addItem(ClipData.Item(it)) } }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    if (whatsapp) {
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            try { ctx.startActivity(Intent(i).setPackage(pkg)); return } catch (_: android.content.ActivityNotFoundException) { }
+        }
+        toast(ctx, "WhatsApp not found \u2013 choose another app")
+    }
+    ctx.startActivity(Intent.createChooser(i, "Share photos"))
+}
 
 /** Runs a server call off the main thread and shows what went wrong. */
 private fun CoroutineScope.server(ctx: Context, onBusy: (Boolean) -> Unit = {}, work: () -> Unit, after: () -> Unit = {}) = launch {
@@ -449,7 +480,7 @@ private fun JoinDialog(initial: String, onClose: () -> Unit, onDone: (Membership
 }
 
 // ------------------------------------------------------------------------------------------------ one group
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun GroupScreen(group: Membership, onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -463,12 +494,13 @@ fun GroupScreen(group: Membership, onBack: () -> Unit) {
     var problem by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf<RemotePhoto?>(null) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
     var invite by remember { mutableStateOf(false) }
     var manage by remember { mutableStateOf(false) }
     var leave by remember { mutableStateOf(false) }
     var albums by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     var menu by remember { mutableStateOf(false) }
-    BackHandler { onBack() }
+    BackHandler { if (selected.isNotEmpty()) selected = emptySet() else onBack() }
 
     val g = info?.optJSONObject("group")
     val me = info?.optJSONObject("me")
@@ -525,37 +557,84 @@ fun GroupScreen(group: Membership, onBack: () -> Unit) {
         else if (why.isNotEmpty()) toast(ctx, why)
     }
 
+    val shareable = remember(photos) { photos.filter { it.video == 0 } }
+    LaunchedEffect(photos, canSave) { selected = if (canSave) selected.intersect(shareable.map { it.id }.toSet()) else emptySet() }
+    fun shareSelected(whatsapp: Boolean) {
+        val ids = shareable.filter { it.id in selected }.map { it.id }.take(30)
+        if (ids.isEmpty()) return
+        var uris: List<Uri> = emptyList()
+        scope.server(ctx, { busy = it }, {
+            val api = group.api()
+            uris = ids.map { id -> writeShareImage(ctx, id, api.photo(group.key, id)) }
+        }) {
+            selected = emptySet()
+            shareGroupUris(ctx, uris, whatsapp)
+        }
+    }
+    fun saveSelected() {
+        val ids = shareable.filter { it.id in selected }.map { it.id }
+        if (ids.isEmpty()) return
+        scope.server(ctx, { busy = it }, {
+            val api = group.api()
+            ids.forEach { id -> saveToGallery(ctx, group, id, api.photo(group.key, id)) }
+        }) {
+            selected = emptySet()
+            toast(ctx, "Saved ${ids.size} photos in Pictures/FaceOrbit")
+        }
+    }
+
     val waiting = info?.optJSONArray("members")?.let { a -> (0 until a.length()).count { a.getJSONObject(it).getString("status") == "pending" } } ?: 0
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    if (selected.isNotEmpty()) Text("${selected.size} selected")
+                    else Column {
                         Text(g?.optString("name") ?: group.name, maxLines = 1)
                         Text((if (group.admin) "Admin" else "Member") + (g?.takeIf { it.has("photos") }?.let { " · ${it.optInt("photos")} " + if (it.optInt("photos") == 1) "photo" else "photos" } ?: ""),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = { if (selected.isNotEmpty()) selected = emptySet() else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
-                    if (isActive) IconButton(onClick = { invite = true }) { Icon(Icons.Default.Share, "Invite") }
-                    if (group.admin && info != null) IconButton(onClick = { manage = true }) {
-                        BadgedBox(badge = { if (waiting > 0) Badge { Text("$waiting") } }) { Icon(Icons.Default.Settings, "Manage") }
-                    }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
-                        DropdownMenu(menu, { menu = false }) {
-                            if (isActive) DropdownMenuItem({ Text("Refresh") }, { menu = false; reload++ })
-                            if (canSave && photos.isNotEmpty()) DropdownMenuItem({ Text("Save all to phone") }, { menu = false; work("gsave") }, enabled = !ui.running)
-                            DropdownMenuItem({ Text(if (group.admin) "Delete group" else "Leave group", color = MaterialTheme.colorScheme.error) },
-                                { menu = false; leave = true })
+                    if (selected.isNotEmpty() && canSave) {
+                        IconButton(enabled = !busy, onClick = { shareSelected(whatsapp = false) }) { Icon(Icons.Default.Share, "Share selected photos") }
+                        IconButton(onClick = { selected = if (selected.size == shareable.size) emptySet() else shareable.map { it.id }.toSet() }) {
+                            Icon(Icons.Default.SelectAll, "Select all")
+                        }
+                    } else {
+                        if (isActive && canSave && shareable.isNotEmpty()) IconButton(onClick = { selected = shareable.map { it.id }.toSet() }) {
+                            Icon(Icons.Default.SelectAll, "Select photos")
+                        }
+                        if (isActive) IconButton(onClick = { invite = true }) { Icon(Icons.Default.Share, "Invite") }
+                        if (group.admin && info != null) IconButton(onClick = { manage = true }) {
+                            BadgedBox(badge = { if (waiting > 0) Badge { Text("$waiting") } }) { Icon(Icons.Default.Settings, "Manage") }
+                        }
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                            DropdownMenu(menu, { menu = false }) {
+                                if (isActive) DropdownMenuItem({ Text("Refresh") }, { menu = false; reload++ })
+                                if (canSave && photos.isNotEmpty()) DropdownMenuItem({ Text("Save all to phone") }, { menu = false; work("gsave") }, enabled = !ui.running)
+                                DropdownMenuItem({ Text(if (group.admin) "Delete group" else "Leave group", color = MaterialTheme.colorScheme.error) },
+                                    { menu = false; leave = true })
+                            }
                         }
                     }
                 },
             )
         },
+        bottomBar = {
+            if (selected.isNotEmpty() && canSave) Surface(tonalElevation = 6.dp) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1FA855), contentColor = Color.White),
+                        onClick = { shareSelected(whatsapp = true) }) { Text("WhatsApp") }
+                    OutlinedButton(enabled = !busy, modifier = Modifier.weight(1f), onClick = { shareSelected(whatsapp = false) }) { Text("Share") }
+                    FilledTonalButton(enabled = !busy, onClick = { saveSelected() }) { Text("Save") }
+                }
+            }
+        },
         floatingActionButton = {
-            if (isActive && me?.optBoolean("canUpload") == true && !ui.running) {
+            if (selected.isEmpty() && isActive && me?.optBoolean("canUpload") == true && !ui.running) {
                 var add by remember { mutableStateOf(false) }
                 Box {
                     ExtendedFloatingActionButton(onClick = { add = true }, icon = { Icon(Icons.Default.Add, null) }, text = { Text("Add") })
@@ -611,10 +690,27 @@ fun GroupScreen(group: Membership, onBack: () -> Unit) {
             }
             itemsIndexed(photos, key = { _, p -> p.id }) { i, p ->
                 val bmp = remember(p.id) { bitmapOf(p.thumb)?.asImageBitmap() }
-                Box(Modifier.aspectRatio(1f).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceVariant).clickable { open = p }) {
+                val on = p.id in selected
+                Box(
+                    Modifier.aspectRatio(1f).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceVariant)
+                        .combinedClickable(
+                            onClick = {
+                                if (selected.isNotEmpty() && canSave && p.video == 0) selected = if (on) selected - p.id else selected + p.id
+                                else open = p
+                            },
+                            onLongClick = { if (canSave && p.video == 0) selected = if (on) selected - p.id else selected + p.id },
+                        ),
+                ) {
                     if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     if (p.video > 0) Icon(Icons.Default.PlayArrow, "Video", Modifier.align(Alignment.Center).size(40.dp)
                         .background(Color(0x99000000), CircleShape).padding(6.dp), tint = Color.White)
+                    if (on) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)))
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp)) }
+                    }
                 }
                 if (i == photos.lastIndex && next != null) LaunchedEffect(next) {
                     val cursor = next ?: return@LaunchedEffect
@@ -701,6 +797,10 @@ private fun PhotoDialog(group: Membership, photo: RemotePhoto, canSave: Boolean,
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 TextButton(onClick = onClose) { Text("Close") }
+                if (canSave) TextButton(enabled = bytes != null, onClick = {
+                    val uri = writeShareImage(ctx, photo.id, bytes!!)
+                    shareGroupUris(ctx, listOf(uri), whatsapp = false)
+                }) { Text("Share") }
                 if (canSave) TextButton(enabled = bytes != null, onClick = {
                     scope.server(ctx, work = { saveToGallery(ctx, group, photo.id, bytes!!) }) { toast(ctx, "Saved in Pictures/FaceOrbit") }
                 }) { Text("Save") }
