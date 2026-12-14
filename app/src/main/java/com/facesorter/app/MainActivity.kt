@@ -2,6 +2,7 @@ package com.facesorter.app
 
 import androidx.compose.material.icons.filled.Refresh
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -62,6 +63,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -178,6 +180,7 @@ fun App() {
 
     var openId by remember { mutableStateOf<String?>(null) }
     var openWithIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showSettings by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf<Category?>(null) }
     var use by remember { mutableStateOf<Use?>(null) }
     BackHandler(enabled = openId != null) { openId = null; openWithIds = emptySet() }
@@ -206,7 +209,16 @@ fun App() {
             initialWithIds = openWithIds,
         )
         else Scaffold(
-            topBar = { CenterAlignedTopAppBar(title = { Text(listOf("Face Orbit", "People", "Scan", "Best & clean", "Groups")[tab], fontWeight = FontWeight.SemiBold) }) },
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = { Text(listOf("Face Orbit", "People", "Scan", "Best & clean", "Groups")[tab], fontWeight = FontWeight.SemiBold) },
+                    actions = {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, "Settings & updates")
+                        }
+                    },
+                )
+            },
             bottomBar = {
                 NavigationBar {
                     listOf("Home" to Icons.Default.Home, "People" to Icons.Default.Face, "Scan" to Icons.Default.Search, "Best" to Icons.Default.Star, "Groups" to Icons.Default.Share)
@@ -231,6 +243,100 @@ fun App() {
             }
         }
     }
+
+    if (showSettings) SettingsDialog(
+        ui = ui,
+        onClose = { showSettings = false },
+    )
+}
+
+@Composable
+private fun SettingsDialog(ui: ScanUi, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val activity = ctx as? Activity
+    val installedVer = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?" }.getOrDefault("?") }
+    var checking by remember { mutableStateOf(true) }
+    var latestVer by remember { mutableStateOf<String?>(null) }
+    var hasUpdate by remember { mutableStateOf(false) }
+    var updateErr by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    val modelChanges by FaceModel.changes.collectAsStateWithLifecycle()
+    val accurateOn = remember(modelChanges) { FaceModel.accurate(ctx) }
+    val accurateDownloaded = remember(modelChanges) { FaceModel.model(ctx).exists() }
+
+    LaunchedEffect(refreshKey) {
+        checking = true
+        updateErr = null
+        Updater.fetchStatus(ctx, "face-orbit-android") { _, latest, newer, err ->
+            latestVer = latest
+            hasUpdate = newer
+            updateErr = err
+            checking = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Settings") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("App updates", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Installed: v$installedVer", style = MaterialTheme.typography.bodyMedium)
+                        when {
+                            checking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text("Checking for latest version…", style = MaterialTheme.typography.bodySmall)
+                            }
+                            updateErr != null -> Text(updateErr!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            hasUpdate && latestVer != null -> Text(
+                                "New update available: v$latestVer",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            latestVer != null -> Text(
+                                "You are on the latest version (v$latestVer)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    if (activity != null) Updater.check(activity, "face-orbit-android", "FaceOrbit.apk", byHand = true)
+                                    refreshKey++
+                                },
+                            ) { Text(if (hasUpdate && latestVer != null) "Update to v$latestVer" else "Check for update") }
+                        }
+                    }
+                }
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("AI Models", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Fast model (det_500m + w600k_mbf): Built-in ✓", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (accurateDownloaded) "Accurate model (w600k_r50): Downloaded ✓"
+                            else "Accurate model (w600k_r50): Optional download (~290 MB)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FaceModelChoice(enabled = !ui.running)
+                    }
+                }
+                TextButton(
+                    enabled = !ui.running,
+                    onClick = {
+                        FaceModel.file(ctx, "emb_cache.bin").delete()
+                        Toast.makeText(ctx, "Scan memory cleared", Toast.LENGTH_SHORT).show()
+                    },
+                ) { Text("Clear scan memory") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
 }
 
 // ------------------------------------------------------------------------------------------------ Home

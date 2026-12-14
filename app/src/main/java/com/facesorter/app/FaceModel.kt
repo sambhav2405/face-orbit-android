@@ -66,7 +66,9 @@ object FaceModel {
         if (model(ctx).exists()) return
         sideload(ctx)?.let { f -> f.inputStream().use { keep(ctx, it, f.length(), "Preparing") }; f.delete(); return }
         val c = URL(URL_ZIP).openConnection() as HttpURLConnection
-        c.connectTimeout = 20_000; c.readTimeout = 60_000
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", "FaceOrbit")
+        c.connectTimeout = 20_000; c.readTimeout = 120_000
         try {
             if (c.responseCode != 200) throw IllegalStateException("Download failed (${c.responseCode})")
             ZipInputStream(c.inputStream.buffered()).use { zip ->

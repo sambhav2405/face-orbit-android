@@ -10,9 +10,11 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -85,6 +87,32 @@ object Updater {
                 if (byHand) Handler(Looper.getMainLooper()).post { Toast.makeText(app, "Could not check. Is internet on?", Toast.LENGTH_SHORT).show() }
             } finally {
                 inFlight.set(false)
+            }
+        }
+    }
+
+    /** Lightweight read-only version status check for the Settings screen. */
+    fun fetchStatus(ctx: Context, repo: String, onDone: (current: String, latest: String?, hasUpdate: Boolean, error: String?) -> Unit) {
+        val app = ctx.applicationContext
+        val current = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "?" }.getOrDefault("?")
+        val main = Handler(Looper.getMainLooper())
+        thread {
+            try {
+                val link = URL("https://api.github.com/repos/$OWNER/$repo/releases/latest").openConnection() as HttpURLConnection
+                link.connectTimeout = 10_000
+                link.readTimeout = 10_000
+                link.setRequestProperty("Accept", "application/vnd.github+json")
+                link.setRequestProperty("User-Agent", "app-updater")
+                if (link.responseCode != 200) {
+                    main.post { onDone(current, null, false, "Could not check (${link.responseCode})") }
+                    return@thread
+                }
+                val release = JSONObject(link.inputStream.bufferedReader().use { it.readText() })
+                val latest = release.getString("tag_name").removePrefix("v")
+                val hasUpdate = newer(latest, current)
+                main.post { onDone(current, latest, hasUpdate, null) }
+            } catch (_: Exception) {
+                main.post { onDone(current, null, false, "Offline or could not reach GitHub") }
             }
         }
     }
@@ -297,6 +325,13 @@ object Updater {
                         bar.progress = 100
                         status.text = "Download ready — opening installer…"
                         if (dlg.isShowing && !activity.isFinishing && !activity.isDestroyed) dlg.dismiss()
+                        if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
+                            Toast.makeText(app, "Allow 'Install unknown apps' for Face Orbit, then tap Update again", Toast.LENGTH_LONG).show()
+                            try {
+                                activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+                            } catch (_: Exception) { }
+                            return
+                        }
                         try {
                             activity.startActivity(
                                 Intent(Intent.ACTION_VIEW)

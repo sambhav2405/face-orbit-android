@@ -1,0 +1,9 @@
+-keep class ai.onnxruntime.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-keep class org.tensorflow.** { *; }
+-keep class com.facesorter.core.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-dontwarn ai.onnxruntime.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**

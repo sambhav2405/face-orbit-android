@@ -44,9 +44,15 @@ object Engines {
         engine ?: FaceEngine(asset(ctx, "det_500m.onnx"), asset(ctx, "w600k_mbf.onnx"), threads = threads()).also { engine = it }
 
     /** Whichever the person chose, for their own albums. */
-    @Synchronized fun get(ctx: Context): FaceEngine =
-        if (!FaceModel.accurate(ctx)) fast(ctx)
-        else big ?: FaceEngine(asset(ctx, "det_500m.onnx"), ByteArray(0), threads(), FaceModel.model(ctx).absolutePath).also { big = it }
+    @Synchronized fun get(ctx: Context): FaceEngine {
+        if (!FaceModel.accurate(ctx)) return fast(ctx)
+        big?.let { return it }
+        return try {
+            FaceEngine(asset(ctx, "det_500m.onnx"), ByteArray(0), threads(), FaceModel.model(ctx).absolutePath).also { big = it }
+        } catch (_: Throwable) {
+            fast(ctx)
+        }
+    }
 }
 
 /** Run one ONNX inference worker at a time while IO pre-decodes images, avoiding concurrent OrtSession / OOM spikes. */
