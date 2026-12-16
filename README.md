@@ -2,6 +2,8 @@
 
 Sorts the photos on your phone by the people in them. Faces are read on the phone itself.
 
+**[Download the APK](https://github.com/sambhav2405/face-orbit-android/releases/latest)**
+
 ## Features
 - Group your gallery by person, or find one person from a selfie or any photo
 - Fast or Accurate face model
@@ -9,6 +11,11 @@ Sorts the photos on your phone by the people in them. Faces are read on the phon
 - Download only chosen people from a shared Google Drive folder
 - Search the words inside screenshots (Hindi and English)
 - Best photos, blurry and similar clean-up
+
+## Under the hood
+- Face models run on the phone with ONNX Runtime
+- Private groups encrypt files with AES-GCM; keys are derived with PBKDF2
+- Face logic lives in a separate `facecore` module
 
 ## Built with
 Kotlin, Jetpack Compose, ONNX Runtime, ML Kit, CameraX
