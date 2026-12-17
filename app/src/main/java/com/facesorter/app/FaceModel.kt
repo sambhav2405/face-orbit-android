@@ -39,6 +39,8 @@ object FaceModel {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("facemodel", Context.MODE_PRIVATE)
     fun model(ctx: Context) = File(ctx.filesDir, NAME)
     fun accurate(ctx: Context) = prefs(ctx).getBoolean("accurate", false) && model(ctx).exists()
+    /** The Accurate model could not run: return to Fast so nothing gets mixed. */
+    fun fallBack(ctx: Context) { prefs(ctx).edit().putBoolean("accurate", false).commit(); changes.value++ }
     fun file(ctx: Context, name: String) = File(ctx.filesDir, if (accurate(ctx)) "hq_$name" else name)
 
     /** A copy placed by cable in the app's own external folder saves the download. */
@@ -91,6 +93,7 @@ object FaceModel {
                 val before = PeopleStore(app).people.toList()
                 prefs(app).edit().putBoolean("accurate", accurate).commit()
                 bringAlbums(app, before)
+                Engines.reset()
                 DriveState.people = emptyList(); DriveState.chosen = emptySet(); DriveState.faces = emptyMap()
                 changes.value++
             } catch (e: Exception) {
@@ -132,21 +135,20 @@ fun FaceModelChoice(enabled: Boolean) {
     fun pick(value: Boolean) { problem = ""; FaceModel.choose(ctx, value) { problem = it } }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Face recognition", style = MaterialTheme.typography.titleSmall)
+        Text("Recognition", style = MaterialTheme.typography.titleSmall)
         Segmented(listOf(false to "Fast", true to "Accurate"), accurate, {
             if (it != accurate && enabled && busy.isEmpty()) { if (it && !FaceModel.available(ctx)) ask = true else pick(it) }
         }, enabled = enabled && busy.isEmpty())
         if (busy.isNotEmpty()) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(busy, style = MaterialTheme.typography.bodySmall) }
-        else Text(if (accurate) "Slower, finds people more reliably. Press Start once so every photo is read with it."
-            else "Quick and light. Switch to Accurate if people are missed or mixed up.",
+        else Text(if (accurate) "Slower, more reliable. Press Start once to read photos with it."
+            else "Quick and light.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (problem.isNotEmpty()) Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
         title = { Text("Download the accurate model?") },
-        text = { Text("About 290 MB is downloaded once from InsightFace (use Wi-Fi). The model is for non-commercial use. " +
-            "Your photos are then read again, which takes much longer than Fast.") },
+        text = { Text("About 175 MB, once (use Wi-Fi). Photos are then read again, which takes longer.") },
         confirmButton = { TextButton(onClick = { ask = false; pick(true) }) { Text("Download") } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text("Cancel") } },
     )

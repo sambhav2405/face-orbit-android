@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -92,9 +93,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Updater.check(this, "face-orbit-android", "FaceOrbit.apk")
         if (savedInstanceState == null) takeInvite(intent)
-        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = true; isAppearanceLightNavigationBars = true }
+        Look.load(this)
         setContent {
-            MaterialTheme(colorScheme = AppColors, shapes = AppShapes, typography = AppType) { Surface(Modifier.fillMaxSize()) { App() } }
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            val bright = Look.barStyle == "classic" || !Look.dark
+            SideEffect {
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = true; isAppearanceLightNavigationBars = bright }
+            }
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density * Look.density, d.fontScale)) {
+                MaterialTheme(colorScheme = appColors(), shapes = AppShapes, typography = AppType) { Surface(Modifier.fillMaxSize()) { App() } }
+            }
         }
     }
 }
@@ -157,8 +165,9 @@ private fun savePerson(ctx: Context, name: String, refs: List<RefPhoto>, store: 
 fun App() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val store = remember { PeopleStore(ctx) }
+    val store = remember { PeopleStore(ctx, lazy = true) }
     var people by remember { mutableStateOf(store.people.toList()) }
+    var loaded by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var group by remember { mutableStateOf<Membership?>(null) }
     LaunchedEffect(pendingInvite.value) { if (pendingInvite.value != null) { tab = 4; group = null } }
@@ -176,15 +185,20 @@ fun App() {
             val fresh = withContext(Dispatchers.IO) { PeopleStore(ctx).people.toList() }
             store.people.clear(); store.people.addAll(fresh); people = fresh
         }
+        loaded = true
     }
 
     var openId by remember { mutableStateOf<String?>(null) }
     var openWithIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSettings by remember { mutableStateOf(false) }
+    var showLook by rememberSaveable { mutableStateOf(false) }
     var category by remember { mutableStateOf<Category?>(null) }
     var use by remember { mutableStateOf<Use?>(null) }
     BackHandler(enabled = openId != null) { openId = null; openWithIds = emptySet() }
 
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    if (showAbout) { AboutScreen { showAbout = false }; return }
+    if (showLook) { LookScreen { showLook = false }; return }
     category?.let { c -> CategoryScreen(c) { category = null }; return }
     use?.let { u -> SuggestScreen(u) { use = null }; return }
     group?.let { m -> GroupScreen(m) { group = null }; return }
@@ -214,22 +228,22 @@ fun App() {
                     title = { Text(listOf("Face Orbit", "People", "Scan", "Best & clean", "Groups")[tab], fontWeight = FontWeight.SemiBold) },
                     actions = {
                         IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Default.Settings, "Settings & updates")
+                            Icon(Icons.Default.Settings, "Settings")
                         }
                     },
                 )
             },
             bottomBar = {
                 NavigationBar {
-                    listOf("Home" to Icons.Default.Home, "People" to Icons.Default.Face, "Scan" to Icons.Default.Search, "Best" to Icons.Default.Star, "Groups" to Icons.Default.Share)
-                        .forEachIndexed { i, (label, icon) ->
-                            NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(label) })
-                        }
+                    val icons = listOf(Icons.Default.Home, Icons.Default.Face, Icons.Default.Search, Icons.Default.Star, Icons.Default.Share)
+                    Look.tabs.forEach { i ->
+                        NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icons[i], Look.tabNames[i]) }, label = { Text(Look.tabNames[i]) })
+                    }
                 }
             },
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                AnimatedContent(
+                if (loaded) AnimatedContent(
                     targetState = tab,
                     transitionSpec = { fadeIn(tween(220, delayMillis = 40)) togetherWith fadeOut(tween(90)) },
                     label = "tabs",
@@ -247,11 +261,13 @@ fun App() {
     if (showSettings) SettingsDialog(
         ui = ui,
         onClose = { showSettings = false },
+        onLook = { showSettings = false; showLook = true },
+        onAbout = { showSettings = false; showAbout = true },
     )
 }
 
 @Composable
-private fun SettingsDialog(ui: ScanUi, onClose: () -> Unit) {
+private fun SettingsDialog(ui: ScanUi, onClose: () -> Unit, onLook: () -> Unit, onAbout: () -> Unit) {
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     val installedVer = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?" }.getOrDefault("?") }
@@ -313,17 +329,12 @@ private fun SettingsDialog(ui: ScanUi, onClose: () -> Unit) {
                         }
                     }
                 }
+                Button(onClick = onLook, modifier = Modifier.fillMaxWidth()) { Text("Look and bottom bar") }
+                OutlinedButton(onClick = onAbout, modifier = Modifier.fillMaxWidth()) { Text("About and developer") }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("AI Models", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("Fast model (det_500m + w600k_mbf): Built-in ✓", style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            if (accurateDownloaded) "Accurate model (w600k_r50): Downloaded ✓"
-                            else "Accurate model (w600k_r50): Optional download (~290 MB)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                         FaceModelChoice(enabled = !ui.running)
+                        if (accurateDownloaded && !accurateOn) Text("Accurate model is downloaded.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 TextButton(
@@ -340,48 +351,43 @@ private fun SettingsDialog(ui: ScanUi, onClose: () -> Unit) {
 }
 
 // ------------------------------------------------------------------------------------------------ Home
-/** Everything the app does, as a few big choices in plain words. */
+/** One main action, four doors. Everything else lives behind them. */
 @Composable
 private fun HomeTab(people: List<Person>, ui: ScanUi, onTab: (Int) -> Unit, onDrive: () -> Unit, onWords: () -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Column(Modifier.padding(horizontal = 4.dp)) {
-                Text("Your photos, easy to find", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(if (people.isEmpty()) "Start by sorting your gallery" else "${people.size} people found so far",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        item {
-            Surface(onClick = onWords, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Search words in screenshots", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val visible = people.count { !it.hidden }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (ui.running) item { ProgressCard(ui.phase, ui.done, ui.total, null, Modifier.clickable { onTab(Look.SCAN) }) }
+        else item {
+            Card(onClick = { onTab(Look.SCAN) }, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Brut.Yellow)) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (people.isEmpty()) "Sort my photos" else "Sort new photos", style = MaterialTheme.typography.titleLarge)
+                        if (people.isNotEmpty()) Text("$visible people", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Icon(Icons.Default.Refresh, null, Modifier.size(32.dp))
                 }
             }
         }
-        if (ui.running) item { ProgressCard(ui.phase, ui.done, ui.total, null, Modifier.clickable { onTab(2) }) }
         item {
-            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionTile(Icons.Default.Refresh, "Sort photos", "Group your gallery by person", Modifier.weight(1f).fillMaxHeight()) { onTab(2) }
-                ActionTile(Icons.Default.Face, "Find me", "Take a selfie, get your photos", Modifier.weight(1f).fillMaxHeight()) { onTab(1) }
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                ActionTile(Icons.Default.Face, "People", "", Modifier.weight(1f).fillMaxHeight()) { onTab(Look.PEOPLE) }
+                ActionTile(Icons.Default.Star, "Best and clean", "", Modifier.weight(1f).fillMaxHeight()) { onTab(Look.BEST) }
             }
         }
         item {
-            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionTile(Icons.Default.Star, "Best and clean up", "Top picks, blurry and similar", Modifier.weight(1f).fillMaxHeight()) { onTab(3) }
-                ActionTile(Icons.Default.Share, "Groups", "Everyone gets their own photos", Modifier.weight(1f).fillMaxHeight()) { onTab(4) }
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                ActionTile(Icons.Default.Share, "Groups", "", Modifier.weight(1f).fillMaxHeight()) { onTab(Look.GROUPS) }
+                ActionTile(Icons.Default.Search, "Find text", "", Modifier.weight(1f).fillMaxHeight()) { onWords() }
             }
         }
         item {
-            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionTile(Icons.Default.Add, "Drive link", "Download only chosen people", Modifier.weight(1f).fillMaxHeight()) { onDrive() }
-                ActionTile(Icons.Default.Search, "Text search", "Receipts, notes, ID cards", Modifier.weight(1f).fillMaxHeight()) { onWords() }
+            Surface(onClick = onDrive, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Add, null)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Drive link")
+                }
             }
-        }
-        item {
-            Text("Sorting and reading stay on this phone.", Modifier.padding(4.dp), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -408,6 +414,9 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
     var canUndo by remember { mutableStateOf(false) }
     var mySelfie by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
+    var showHidden by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var help by remember { mutableStateOf(false) }
     var multiSearchTitle by remember { mutableStateOf<String?>(null) }
     var multiSearchPeople by remember { mutableStateOf<List<Person>>(emptyList()) }
     if (mySelfie) LiveSelfie(blink = false) { s, why ->
@@ -452,46 +461,56 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
         }
     }
     LaunchedEffect(people, ui.running) { pairs = SameAsk.load(ctx, people); canUndo = TidyUndo.available(ctx) }
-    val shown = remember(people, search) { people.filter { search.isBlank() || it.name.contains(search.trim(), true) }.sortedByDescending { it.matches.size } }
+    val hiddenCount = people.count { it.hidden }
+    val shown = remember(people, search, showHidden) {
+        people.filter { (showHidden || !it.hidden) && (search.isBlank() || it.name.contains(search.trim(), true)) }
+            .sortedWith(compareByDescending<Person> { it.fav }.thenByDescending { it.matches.size })
+    }
     BackHandler(enabled = marked.isNotEmpty()) { marked = emptySet() }
 
     Box(Modifier.fillMaxSize()) {
         if (people.isEmpty()) {
-            Column(Modifier.align(Alignment.Center).padding(32.dp).padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("No people yet", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                Text("Quickest start: open Scan photos and press Start. Everyone is found automatically.", color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(8.dp))
-                Text("Tap + and add 1–5 clear photos of a person's face. The app will then find that person in your photos and put them in their own album.")
-            }
+            EmptyState(Icons.Default.Face, "No people yet", "Scan your photos and everyone appears here. Or tap + to add one person yourself.", Modifier.align(Alignment.Center))
         }
         val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
         LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item(span = full) {
-                Column {
-                    Button(enabled = !ui.running && !finding, modifier = Modifier.fillMaxWidth().height(52.dp), onClick = { msg = null; mySelfie = true }) { Text("Find my photos (selfie)") }
-                    FilledTonalButton(enabled = !ui.running && !finding, modifier = Modifier.fillMaxWidth().height(52.dp),
-                        onClick = { msg = null; fromPhoto() }) { Text("Find a person from a photo") }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(enabled = !ui.running && !finding, modifier = Modifier.weight(1f), onClick = { msg = null; mySelfie = true }) { Text("Find me") }
+                        FilledTonalButton(enabled = !ui.running && !finding, modifier = Modifier.weight(1f), onClick = { msg = null; fromPhoto() }) { Text("From a photo") }
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                            DropdownMenu(menu, { menu = false }) {
+                                if (people.size > 1) DropdownMenuItem(text = { Text("Join duplicates") }, enabled = !ui.running, onClick = {
+                                    menu = false
+                                    ContextCompat.startForegroundService(ctx, Intent(ctx, ScanService::class.java).putExtra("mode", "tidy"))
+                                })
+                                if (canUndo) DropdownMenuItem(text = { Text("Undo last join") }, enabled = !ui.running, onClick = {
+                                    menu = false; TidyUndo.restore(ctx); store.load(); canUndo = false; onChanged()
+                                })
+                                if (hiddenCount > 0) DropdownMenuItem(text = { Text(if (showHidden) "Hide hidden people" else "Show hidden ($hiddenCount)") }, onClick = { menu = false; showHidden = !showHidden })
+                                DropdownMenuItem(text = { Text("How this works") }, onClick = { menu = false; help = true })
+                            }
+                        }
+                    }
                     if (finding) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (ui.running) Text("Busy: ${ui.phase}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                    else if (ui.message.isNotEmpty() && people.size > 1) Text(ui.message, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (msg != null) item(span = full) { Text(msg!!, color = MaterialTheme.colorScheme.primary) }
-            if (people.size > 1) item(span = full) {
-                Column {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(enabled = !ui.running, onClick = {
-                            ContextCompat.startForegroundService(ctx, Intent(ctx, ScanService::class.java).putExtra("mode", "tidy"))
-                        }) { Text("Join duplicates") }
-                        if (pairs.isNotEmpty()) OutlinedButton(enabled = !ui.running, onClick = { asking = true }) { Text("Same person? (${pairs.size})") }
-                        if (canUndo) TextButton(enabled = !ui.running, onClick = { TidyUndo.restore(ctx); store.load(); canUndo = false; onChanged() }) { Text("Undo") }
+            if (pairs.isNotEmpty() && !ui.running) item(span = full) {
+                // the same person often lands in two albums (sunglasses, angle, age): ask right here
+                Card(onClick = { asking = true }, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Same person? (${pairs.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Text("Check", style = MaterialTheme.typography.labelLarge)
                     }
-                    if (ui.running) Text("Busy: ${ui.phase}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                    else if (ui.message.isNotEmpty()) Text(ui.message, style = MaterialTheme.typography.bodySmall)
-                    Text("${people.size} people. Hold a face to select, join or remove.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (people.size > 12) item(span = full) {
+            if (people.size > 8) item(span = full) {
                 SearchField(search, { search = it }, "Search a name")
             }
             gridItems(shown, key = { it.id }) { p ->
@@ -506,19 +525,24 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
                         ).padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    AsyncImage(photo, null, Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                    AsyncImage(photo, p.name, Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).alpha(if (p.hidden) 0.45f else 1f),
                         contentScale = ContentScale.Crop)
                     Spacer(Modifier.height(6.dp))
-                    Text(p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text((if (p.fav) "\u2605 " else "") + p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     Text("${p.matches.size} photos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             item(span = full) { Spacer(Modifier.height(72.dp)) }
         }
         if (marked.isNotEmpty()) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), tonalElevation = 8.dp) {
-            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${marked.size} selected", Modifier.weight(1f))
+            Row(Modifier.padding(12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${marked.size} selected")
                 TextButton(onClick = { marked = emptySet() }) { Text("Cancel") }
+                val chosen = people.filter { it.id in marked }
+                val allFav = chosen.isNotEmpty() && chosen.all { it.fav }
+                val allHidden = chosen.isNotEmpty() && chosen.all { it.hidden }
+                TextButton(onClick = { chosen.forEach { it.fav = !allFav }; store.save(); marked = emptySet(); onChanged() }) { Text(if (allFav) "Unpin" else "Pin") }
+                TextButton(onClick = { chosen.forEach { it.hidden = !allHidden }; store.save(); marked = emptySet(); onChanged() }) { Text(if (allHidden) "Unhide" else "Hide") }
                 if (marked.size == 1) TextButton(enabled = !ui.running, onClick = { confirmDelete = people.firstOrNull { it.id in marked }; marked = emptySet() }) { Text("Remove") }
                 OutlinedButton(
                     enabled = !ui.running && people.any { it.id in marked && it.matches.isNotEmpty() },
@@ -598,6 +622,19 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
         dismissButton = {
             TextButton(onClick = { if (refs != null) refs = null else showAdd = false }, enabled = !busy) { Text(if (refs != null) "Back" else "Cancel") }
         },
+    )
+
+    if (help) AlertDialog(
+        onDismissRequest = { help = false },
+        title = { Text("People") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Hold a face to select it. Then join, pin, hide, share or remove.")
+                Text("Same person? asks you when two albums look alike. Join duplicates does the sure ones for you, and Undo takes it back.")
+                Text("Everything is read on this phone. Your photos are never copied, changed or sent anywhere.")
+            }
+        },
+        confirmButton = { TextButton(onClick = { help = false }) { Text("OK") } },
     )
 
     if (confirmMerge) AlertDialog(
@@ -688,8 +725,6 @@ private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChan
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (ui.running && ui.recent.isNotEmpty()) item { Orbit(ui.recent) }
-        item { FaceModelChoice(!ui.running) }
-        item { Text("Which photos?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
         item {
             Segmented(listOf("gallery" to "Everything", "album" to "One album", "picked" to "I choose"), mode, { mode = it }, enabled = !ui.running)
         }
@@ -711,23 +746,6 @@ private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChan
                 Text(if (picked.isEmpty()) "Choose photos" else "${picked.size} photos chosen – change")
             }
         }
-        item { TextButton(onClick = { more = !more }) { Text(if (more) "Hide advanced options" else "Advanced options") } }
-        if (more) item {
-            Column {
-                Text("Match strictness: ${"%.2f".format(thr)}", style = MaterialTheme.typography.titleSmall)
-                Slider(thr, { thr = it }, valueRange = 0.30f..0.60f, enabled = !ui.running)
-                Text("Lower = finds more photos but may include look-alikes. Higher = only very sure matches.", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (more) item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Find everyone automatically", style = MaterialTheme.typography.titleSmall)
-                    Text("Makes an album for every person seen in 3 or more photos. You can name them later.", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(everyone, { everyone = it }, enabled = !ui.running)
-            }
-        }
         item {
             if (!ui.running) {
                 Button(modifier = Modifier.fillMaxWidth().height(54.dp), enabled = (people.isNotEmpty() || everyone) &&
@@ -738,17 +756,6 @@ private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChan
                 ProgressCard(ui.phase, ui.done, ui.total, { ctx.startService(Intent(ctx, ScanService::class.java).setAction("STOP")) })
             }
         }
-        if (!ui.running && (people.isNotEmpty() || FaceModel.file(ctx, "emb_cache.bin").exists())) item {
-            OutlinedButton(
-                modifier = Modifier.fillMaxWidth(),
-                enabled = everyone || people.isNotEmpty(),
-                onClick = { confirmResort = true },
-            ) {
-                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Re-sort everything from scratch")
-            }
-        }
         if (!ui.running && (ui.message.isNotEmpty() || ui.perPerson.isNotEmpty())) item {
             Card(Modifier.fillMaxWidth().animateItem()) {
                 Column(Modifier.padding(16.dp)) {
@@ -757,12 +764,32 @@ private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChan
                 }
             }
         }
-        item {
-            Text("Your photos are never copied, changed or deleted. Found photos are listed inside the app under each person (People tab) and can be shared from there. Scanning runs on this phone. The internet is used only for Groups and Drive links.",
-                style = MaterialTheme.typography.bodySmall)
-        }
-        item {
-            TextButton(onClick = { FaceModel.file(ctx, "emb_cache.bin").delete(); Toast.makeText(ctx, "Scan memory cleared", Toast.LENGTH_SHORT).show() }, enabled = !ui.running) { Text("Clear scan memory (re-read all faces next time)") }
+        item { TextButton(onClick = { more = !more }) { Text(if (more) "Fewer options" else "More options") } }
+        if (more) item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                FaceModelChoice(!ui.running)
+                Column {
+                    Text("Match strictness: ${"%.2f".format(thr)}", style = MaterialTheme.typography.titleSmall)
+                    Slider(thr, { thr = it }, valueRange = 0.30f..0.60f, enabled = !ui.running)
+                    Text("Lower finds more but may mix look-alikes.", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Find everyone", style = MaterialTheme.typography.titleSmall)
+                        Text("An album for each person seen 3+ times.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(everyone, { everyone = it }, enabled = !ui.running)
+                }
+                if (!ui.running && (people.isNotEmpty() || FaceModel.file(ctx, "emb_cache.bin").exists())) OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(), enabled = everyone || people.isNotEmpty(), onClick = { confirmResort = true },
+                ) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Re-sort from scratch")
+                }
+                TextButton(onClick = { FaceModel.file(ctx, "emb_cache.bin").delete(); Toast.makeText(ctx, "Scan memory cleared", Toast.LENGTH_SHORT).show() }, enabled = !ui.running) { Text("Clear scan memory") }
+                Text("Photos are read on this phone and never copied or changed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 
@@ -772,7 +799,7 @@ private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChan
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Clears old sorted groups and sorts every photo cleanly from the start. Tip: raise Match strictness (${"%.2f".format(thr)}) in Advanced options if look-alikes got mixed.",
+                    "Clears old sorted groups and sorts every photo cleanly from the start. Tip: raise Match strictness (${"%.2f".format(thr)}) in More options if look-alikes got mixed.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -70,6 +70,7 @@ fun absorb(keep: Person, other: Person) {
     keep.added.addAll(other.added)
     keep.removed.addAll(other.removed)
     keep.removed.removeAll(keep.matches)
+    if (other.fav) keep.fav = true
     for (e in listOf(other.emb) + other.more) if (keep.more.size < 16 && keep.sim(e) < 0.92f) keep.more.add(e)
 }
 
@@ -123,6 +124,39 @@ object TidyUndo {
     }
 }
 
+/**
+ * A handful of faces that show how this person really looks across their photos (front, side, sunglasses, older, younger...),
+ * picked so that each one is as different as possible from the ones already chosen. Only confident matches are used.
+ */
+internal fun diverseFaces(p: Person, cache: EmbCache, count: Int = 10, minSim: Float = 0.50f): List<FloatArray> {
+    val keys = p.matches.toList()
+    val step = maxOf(1, keys.size / 400)
+    val pool = ArrayList<FloatArray>()
+    var i = 0
+    while (i < keys.size) {
+        val faces = cache.map[keys[i]]
+        if (faces != null) {
+            var best: CachedFace? = null; var s = minSim
+            for (f in faces) { if (f.widthFrac < 0.03f) continue; val v = p.sim(f.emb); if (v >= s) { s = v; best = f } }
+            best?.let { pool.add(it.emb) }
+        }
+        i += step
+    }
+    if (pool.isEmpty()) return emptyList()
+    val centre = FaceEngine.centroid(pool)
+    val picked = ArrayList<FloatArray>()
+    picked.add(pool.maxByOrNull { FaceEngine.dot(it, centre) }!!)
+    val far = FloatArray(pool.size) { FaceEngine.dot(pool[it], picked[0]) }     // best match to anything picked so far
+    while (picked.size < count && picked.size < pool.size) {
+        var at = -1; var low = 2f
+        for (k in pool.indices) if (far[k] < low) { low = far[k]; at = k }
+        if (at < 0 || low > 0.88f) break                                     // the rest look like ones already chosen
+        picked.add(pool[at])
+        for (k in pool.indices) far[k] = maxOf(far[k], FaceEngine.dot(pool[k], pool[at]))
+    }
+    return picked
+}
+
 /** Joins albums of the same person using the faces already read (photos are not read again). Returns albums removed. */
 fun tidyPeople(ctx: Context, store: PeopleStore, cache: EmbCache, progress: (Int, Int) -> Unit = { _, _ -> }): Int {
     if (store.people.size < 2) { SameAsk.save(ctx, emptyList()); return 0 }
@@ -138,13 +172,14 @@ fun tidyPeople(ctx: Context, store: PeopleStore, cache: EmbCache, progress: (Int
         val sum = FloatArray(512)
         var found = 0
         for (k in p.matches) faceIn(p, k)?.let { f -> for (i in 0 until 512) sum[i] += f.emb[i]; found++ }
-        Tidy.Info(p.id, if (found > 0) FaceEngine.l2(sum) else p.emb, listOf(p.emb) + p.more, p.matches.size,
+        val looks = diverseFaces(p, cache)
+        Tidy.Info(p.id, if (found > 0) FaceEngine.l2(sum) else p.emb, looks + listOf(p.emb) + p.more, p.matches.size,
             (if (p.isNamed) 10_000_000 else 0) + p.matches.size)
     }
     val no = SameAsk.rejected(ctx)
-    val result = Tidy.plan(infos, blocked = block@{ x, y ->
+    val result = Tidy.plan(infos, softBlocked = { x, y -> byId.getValue(x).strict > 0f || byId.getValue(y).strict > 0f }, blocked = block@{ x, y ->
         val a = byId.getValue(x); val b = byId.getValue(y)
-        if (SameAsk.isRejected(no, x, y) || a.strict > 0f || b.strict > 0f || (a.isNamed && b.isNamed && !a.name.equals(b.name, true))) return@block true
+        if (SameAsk.isRejected(no, x, y) || (a.isNamed && b.isNamed && !a.name.equals(b.name, true))) return@block true
         // two different faces in one photo = two different people
         val (small, large) = if (a.matches.size <= b.matches.size) a to b else b to a
         val limit = maxOf(1, small.matches.size * 3 / 100)
@@ -167,6 +202,9 @@ fun tidyPeople(ctx: Context, store: PeopleStore, cache: EmbCache, progress: (Int
         store.save()
     }
     SameAsk.save(ctx, result.ask)
+    // numbers only (no names, no photos): lets a cable check show how close the open questions are
+    android.util.Log.i("FaceOrbitTidy", "albums=${store.people.size + removed} joined=$removed asked=${result.ask.size} top=" +
+        result.ask.take(5).joinToString(",") { "%.2f".format(it.score) })
     return removed
 }
 

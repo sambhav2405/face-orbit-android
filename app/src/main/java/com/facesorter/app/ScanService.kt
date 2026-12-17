@@ -50,9 +50,15 @@ object Engines {
         return try {
             FaceEngine(asset(ctx, "det_500m.onnx"), ByteArray(0), threads(), FaceModel.model(ctx).absolutePath).also { big = it }
         } catch (_: Throwable) {
+            // The big model would not load (memory, damaged file). Never write the small model's numbers into the Accurate albums:
+            // go back to Fast for good, so albums and scan memory stay consistent, and say so.
+            FaceModel.fallBack(ctx)
+            fallenBack = true
             fast(ctx)
         }
     }
+    @Volatile var fallenBack = false
+    @Synchronized fun reset() { big = null }
 }
 
 /** Run one ONNX inference worker at a time while IO pre-decodes images, avoiding concurrent OrtSession / OOM spikes. */
@@ -122,6 +128,8 @@ class ScanService : Service() {
 
     private suspend fun run(mode: String, album: String?, thr: Float, everyone: Boolean, notify: (String, Int, Int) -> Unit) {
         val ctx = applicationContext
+        Engines.fallenBack = false
+        val engine = Engines.get(ctx)                   // first: if Accurate cannot load, the files below must already be the Fast ones
         val store = PeopleStore(ctx)
         if (store.people.isEmpty() && !everyone) { ScanState.ui.value = ScanUi(message = "Add at least one person first"); return }
         val cache = EmbCache(ctx)
@@ -140,7 +148,6 @@ class ScanService : Service() {
         // decode on IO threads; one or two readers run the neural nets, depending on the phone
         val recent = ArrayDeque<String>()
         val sharp = HashMap<String, Float>()
-        val engine = Engines.get(ctx)
         val readers = readerCount(ctx)
         val ch = Channel<Loaded>(2)
         val lock = Any()
@@ -217,7 +224,8 @@ class ScanService : Service() {
         // number of faces per found photo (for the Single / Group filters)
         FaceCounts.save(ctx, store.people.flatMap { it.matches }.toSet().associateWith { cache.map[it]?.size ?: 0 })
         ScanState.ui.value = ScanUi(running = false, phase = "Done", done = total, total = total, perPerson = counts,
-            message = "Done. Open a person in the People tab to see and share their photos. Your photos were not copied or changed.")
+            message = if (Engines.fallenBack) "Done with Fast recognition: the Accurate model could not start on this phone."
+                else "Done. Open People to see everyone.")
     }
 
     /** Group sharing: send photos to a group, or save a group's photos to this phone. */

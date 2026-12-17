@@ -24,6 +24,8 @@ class Person(val id: String, var name: String, val emb: FloatArray, val thumb: S
     val more = ArrayList<FloatArray>()      // extra face examples gained by merging albums
     val added = LinkedHashSet<String>()     // photos the user put here: they stay through every new scan
     val removed = LinkedHashSet<String>()   // photos the user said are not this person: never come back
+    var fav = false                         // pinned to the top of People
+    var hidden = false                      // kept out of the list (still there, shown on request)
     var strict = 0f                         // after splitting a mixed album, only very close faces may join
     fun sim(e: FloatArray): Float {
         var best = FaceEngine.dot(emb, e)
@@ -32,11 +34,11 @@ class Person(val id: String, var name: String, val emb: FloatArray, val thumb: S
     }
 }
 
-class PeopleStore(private val ctx: Context) {
+class PeopleStore(private val ctx: Context, lazy: Boolean = false) {
     private val file get() = FaceModel.file(ctx, "people.json")
     val people = ArrayList<Person>()
 
-    init { load() }
+    init { if (!lazy) load() }   // lazy: the screen fills it from a background thread, so a big list never blocks start-up
 
     fun load() {
         people.clear()
@@ -51,6 +53,7 @@ class PeopleStore(private val ctx: Context) {
             o.optJSONArray("added")?.let { a -> for (k in 0 until a.length()) p.added.add(a.getString(k)) }
             o.optJSONArray("removed")?.let { a -> for (k in 0 until a.length()) p.removed.add(a.getString(k)) }
             p.strict = o.optDouble("strict", 0.0).toFloat()
+            p.fav = o.optBoolean("fav", false); p.hidden = o.optBoolean("hidden", false)
             o.optJSONArray("more")?.let { m -> for (j in 0 until m.length()) m.getJSONArray(j).let { a -> p.more.add(FloatArray(a.length()) { a.getDouble(it).toFloat() }) } }
             people.add(p)
         }
@@ -64,7 +67,7 @@ class PeopleStore(private val ctx: Context) {
             put("matches", JSONArray().also { a -> p.matches.forEach { a.put(it) } })
             put("added", JSONArray().also { a -> p.added.forEach { a.put(it) } })
             put("removed", JSONArray().also { a -> p.removed.forEach { a.put(it) } })
-            put("strict", p.strict.toDouble())
+            put("strict", p.strict.toDouble()); put("fav", p.fav); put("hidden", p.hidden)
             put("more", JSONArray().also { m -> p.more.forEach { v -> m.put(JSONArray().also { a -> v.forEach { a.put(it.toDouble()) } }) } })
         })
         // write beside, then swap: a crash in the middle must never lose everyone

@@ -32,9 +32,15 @@ import androidx.compose.ui.window.DialogProperties
  * (a function in this package wins over the star-imported Material one).
  */
 object Brut {
-    val Ink = Color(0xFF111111); val Cream = Color(0xFFFFFBE6); val White = Color(0xFFFFFFFF)
-    val Yellow = Color(0xFFFFD93D); val Pink = Color(0xFFFF6B9D); val Blue = Color(0xFF6BCBFF); val Green = Color(0xFF7CE38B)
-    val Off = Color(0xFFE4E0CB)
+    /** Text and lines on plain surfaces (follows the chosen theme). */
+    val Ink get() = Look.text
+    /** Dark ink for text on bright fills. */
+    val OnFill = Color(0xFF111111)
+    val Cream get() = Look.paper
+    val White get() = Look.surface
+    val Yellow get() = Look.accentColor
+    val Pink = Color(0xFFFF6B9D); val Blue = Color(0xFF6BCBFF); val Green = Color(0xFF7CE38B)
+    val Off get() = Look.surfaceOff
     val Round = RoundedCornerShape(12.dp)
 }
 
@@ -45,21 +51,23 @@ fun Modifier.brutal(fill: Color, shape: Shape = Brut.Round, pressed: Boolean = f
             val o = (if (pressed) offset * 0.25f else offset).toPx()
             translate(o, o) {
                 when (val out = shape.createOutline(size, layoutDirection, this@drawBehind)) {
-                    is Outline.Rectangle -> drawRect(Brut.Ink, out.rect.topLeft, out.rect.size)
-                    is Outline.Rounded -> drawPath(Path().apply { addRoundRect(out.roundRect) }, Brut.Ink)
-                    is Outline.Generic -> drawPath(out.path, Brut.Ink)
+                    is Outline.Rectangle -> drawRect(Look.shadow, out.rect.topLeft, out.rect.size)
+                    is Outline.Rounded -> drawPath(Path().apply { addRoundRect(out.roundRect) }, Look.shadow)
+                    is Outline.Generic -> drawPath(out.path, Look.shadow)
                 }
             }
         }
         .background(fill, shape)
-        .border(stroke, Brut.Ink, shape)
+        .border(stroke, Look.border, shape)
 
 @Composable
 private fun Pressable(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, fill: Color, shape: Shape, content: @Composable BoxScope.() -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     Box(modifier.padding(end = 4.dp, bottom = 4.dp).brutal(if (enabled) fill else Brut.Off, shape, pressed && enabled)
-        .clickable(source, null, enabled, role = Role.Button, onClick = onClick), content = content)
+        .clickable(source, null, enabled, role = Role.Button, onClick = onClick)) {
+        CompositionLocalProvider(LocalContentColor provides onFill(fill)) { content() }
+    }
 }
 
 @Composable
@@ -71,7 +79,7 @@ private fun ButtonBody(onClick: () -> Unit, modifier: Modifier, enabled: Boolean
                        padding: PaddingValues, body: @Composable RowScope.() -> Unit) {
     Pressable(onClick, modifier, enabled, fill, shape) {
         Row(Modifier.matchParentSize().padding(padding), Arrangement.Center, Alignment.CenterVertically) {
-            Label(if (enabled) content else Brut.Ink.copy(alpha = .5f)) { Row(verticalAlignment = Alignment.CenterVertically, content = body) }
+            Label(if (enabled) content else onFill(Brut.Off).copy(alpha = .55f)) { Row(verticalAlignment = Alignment.CenterVertically, content = body) }
         }
     }
 }
@@ -82,25 +90,27 @@ private val padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
 fun Button(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = Brut.Round, colors: ButtonColors? = null,
            elevation: ButtonElevation? = null, border: BorderStroke? = null, contentPadding: PaddingValues = padding,
            interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) =
-    ButtonBody(onClick, modifier.defaultMinSize(minHeight = 46.dp), enabled, colors?.containerColor ?: Brut.Pink, colors?.contentColor ?: Brut.Ink, shape, contentPadding, content)
+    ButtonBody(onClick, modifier.defaultMinSize(minHeight = 46.dp), enabled, colors?.containerColor ?: Brut.Pink, colors?.contentColor ?: Brut.OnFill, shape, contentPadding, content)
 
 @Composable
 fun FilledTonalButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = Brut.Round, colors: ButtonColors? = null,
                       elevation: ButtonElevation? = null, border: BorderStroke? = null, contentPadding: PaddingValues = padding,
                       interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) =
-    ButtonBody(onClick, modifier.defaultMinSize(minHeight = 46.dp), enabled, colors?.containerColor ?: Brut.Yellow, colors?.contentColor ?: Brut.Ink, shape, contentPadding, content)
+    ButtonBody(onClick, modifier.defaultMinSize(minHeight = 46.dp), enabled, colors?.containerColor ?: Brut.Yellow, colors?.contentColor ?: Brut.OnFill, shape, contentPadding, content)
 
 @Composable
 fun OutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = Brut.Round, colors: ButtonColors? = null,
                    elevation: ButtonElevation? = null, border: BorderStroke? = null, contentPadding: PaddingValues = padding,
                    interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) =
     ButtonBody(onClick, modifier.defaultMinSize(minHeight = 46.dp), enabled, colors?.containerColor?.takeIf { it != Color.Transparent } ?: Brut.White,
-        colors?.contentColor?.takeIf { it != Color.Unspecified } ?: Brut.Ink, shape, contentPadding, content)
+        colors?.contentColor?.takeIf { it != Color.Unspecified } ?: onFill(colors?.containerColor?.takeIf { it != Color.Transparent } ?: Brut.White), shape, contentPadding, content)
 
 @Composable
 fun Card(modifier: Modifier = Modifier, shape: Shape = Brut.Round, colors: CardColors? = null, elevation: CardElevation? = null,
-         border: BorderStroke? = null, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.padding(end = 4.dp, bottom = 4.dp).brutal(colors?.containerColor ?: Brut.White, shape), content = content)
+         border: BorderStroke? = null, content: @Composable ColumnScope.() -> Unit) {
+    val fill = colors?.containerColor ?: Brut.White
+    Column(modifier.padding(end = 4.dp, bottom = 4.dp).brutal(fill, shape)) { CompositionLocalProvider(LocalContentColor provides onFill(fill)) { content() } }
+}
 
 @Composable
 fun Card(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = Brut.Round, colors: CardColors? = null,
@@ -110,23 +120,25 @@ fun Card(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = 
 
 @Composable
 fun Surface(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = Brut.Round, color: Color = Brut.White,
-            contentColor: Color = Brut.Ink, tonalElevation: Dp = 0.dp, shadowElevation: Dp = 0.dp, border: BorderStroke? = null,
+            contentColor: Color = Color.Unspecified, tonalElevation: Dp = 0.dp, shadowElevation: Dp = 0.dp, border: BorderStroke? = null,
             interactionSource: MutableInteractionSource? = null, content: @Composable () -> Unit) =
     Pressable(onClick, modifier, enabled, if (color == Color.Transparent) Color.Transparent else color, shape) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
+        CompositionLocalProvider(LocalContentColor provides (if (contentColor == Color.Unspecified) onFill(color) else contentColor)) { content() }
     }
 
 @Composable
 fun AlertDialog(onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, modifier: Modifier = Modifier, dismissButton: (@Composable () -> Unit)? = null,
                 icon: (@Composable () -> Unit)? = null, title: (@Composable () -> Unit)? = null, text: (@Composable () -> Unit)? = null,
-                shape: Shape = Brut.Round, containerColor: Color = Brut.White, iconContentColor: Color = Brut.Ink, titleContentColor: Color = Brut.Ink,
-                textContentColor: Color = Brut.Ink, tonalElevation: Dp = 0.dp, properties: DialogProperties = DialogProperties()) {
+                shape: Shape = Brut.Round, containerColor: Color = Brut.White, iconContentColor: Color = Color.Unspecified, titleContentColor: Color = Color.Unspecified,
+                textContentColor: Color = Color.Unspecified, tonalElevation: Dp = 0.dp, properties: DialogProperties = DialogProperties()) {
     Dialog(onDismissRequest, properties) {
+        CompositionLocalProvider(LocalContentColor provides onFill(containerColor)) {
         Column(modifier.padding(end = 5.dp, bottom = 5.dp).brutal(containerColor, shape, offset = 5.dp).padding(20.dp)) {
             icon?.invoke()
             title?.let { ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)) { it() }; Spacer(Modifier.height(10.dp)) }
             text?.let { ProvideTextStyle(MaterialTheme.typography.bodyMedium) { it() }; Spacer(Modifier.height(14.dp)) }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically) { dismissButton?.invoke(); confirmButton() }
+        }
         }
     }
 }
@@ -134,14 +146,14 @@ fun AlertDialog(onDismissRequest: () -> Unit, confirmButton: @Composable () -> U
 @Composable
 private fun Bar(modifier: Modifier, center: Boolean, title: @Composable () -> Unit, navigationIcon: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit) {
     Box(modifier.fillMaxWidth().background(Brut.Yellow).drawBehind {
-        drawRect(Brut.Ink, topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
+        drawRect(Look.border, topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
     }.statusBarsPadding().heightIn(min = 58.dp).padding(bottom = 3.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-            navigationIcon()
+            CompositionLocalProvider(LocalContentColor provides Brut.OnFill) { navigationIcon() }
             Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = if (center) Alignment.Center else Alignment.CenterStart) {
-                ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)) { title() }
+                CompositionLocalProvider(LocalContentColor provides Brut.OnFill) { ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)) { title() } }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+            CompositionLocalProvider(LocalContentColor provides Brut.OnFill) { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }
         }
     }
 }
@@ -159,21 +171,34 @@ fun CenterAlignedTopAppBar(title: @Composable () -> Unit, modifier: Modifier = M
     Bar(modifier, true, title, navigationIcon, actions)
 
 @Composable
-fun NavigationBar(modifier: Modifier = Modifier, containerColor: Color = Brut.Yellow, contentColor: Color = Brut.Ink, tonalElevation: Dp = 0.dp,
+fun NavigationBar(modifier: Modifier = Modifier, containerColor: Color = Color.Unspecified, contentColor: Color = Color.Unspecified, tonalElevation: Dp = 0.dp,
                   windowInsets: WindowInsets? = null, content: @Composable RowScope.() -> Unit) {
-    Row(modifier.fillMaxWidth().background(Brut.Yellow).drawBehind {
-        drawRect(Brut.Ink, size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
-    }.navigationBarsPadding().padding(top = 3.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceAround, content = content)
+    when (Look.barStyle) {
+        "floating" -> Box(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 4.dp).brutal(Brut.Yellow, RoundedCornerShape(30.dp)).padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceAround, content = content)
+        }
+        "minimal" -> Row(modifier.fillMaxWidth().background(Brut.Cream).drawBehind {
+            drawRect(Look.border.copy(alpha = .35f), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
+        }.navigationBarsPadding().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceAround, content = content)
+        else -> Row(modifier.fillMaxWidth().background(Brut.Yellow).drawBehind {
+            drawRect(Look.border, size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
+        }.navigationBarsPadding().padding(top = 3.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceAround, content = content)
+    }
 }
 
 @Composable
 fun RowScope.NavigationBarItem(selected: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                                label: (@Composable () -> Unit)? = null, alwaysShowLabel: Boolean = true, colors: NavigationBarItemColors? = null,
                                interactionSource: MutableInteractionSource? = null) {
+    val minimal = Look.barStyle == "minimal"
+    val ink = if (minimal) Brut.Ink else Brut.OnFill
+    val pill by androidx.compose.animation.animateColorAsState(if (selected) (if (minimal) Brut.Yellow else Brut.OnFill) else Color.Transparent, label = "pill")
+    val iconTint = if (selected) (if (minimal) Brut.OnFill else Brut.Yellow) else ink
     Column(modifier.weight(1f).clickable(remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Tab, onClick = onClick).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.then(if (selected) Modifier.background(Brut.Ink, RoundedCornerShape(10.dp)) else Modifier).padding(horizontal = 14.dp, vertical = 3.dp)) {
-            CompositionLocalProvider(LocalContentColor provides if (selected) Brut.Yellow else Brut.Ink) { icon() }
+        Box(Modifier.background(pill, RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 3.dp)) {
+            CompositionLocalProvider(LocalContentColor provides iconTint) { icon() }
         }
-        label?.let { ProvideTextStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold)) { it() } }
+        if (Look.labels) label?.let { CompositionLocalProvider(LocalContentColor provides ink) { ProvideTextStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold)) { it() } } }
     }
 }
