@@ -169,6 +169,7 @@ fun App() {
     var people by remember { mutableStateOf(store.people.toList()) }
     var loaded by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    BackHandler(enabled = tab != Look.HOME) { tab = Look.HOME }     // lowest priority: pages, dialogs and selections above it pop first
     var group by remember { mutableStateOf<Membership?>(null) }
     LaunchedEffect(pendingInvite.value) { if (pendingInvite.value != null) { tab = 4; group = null } }
     val ui by ScanState.ui.collectAsStateWithLifecycle()
