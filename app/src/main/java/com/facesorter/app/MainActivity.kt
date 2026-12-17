@@ -479,7 +479,7 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
             if (msg != null) item(span = full) { Text(msg!!, color = MaterialTheme.colorScheme.primary) }
             if (pairs.isNotEmpty() && !ui.running) item(span = full) {
                 // the same person often lands in two albums (sunglasses, angle, age): ask right here instead of hiding it in a button
-                Card(onClick = { asking = true }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), modifier = Modifier.fillMaxWidth()) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { asking = true }) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("${pairs.size} albums may be the same person", style = MaterialTheme.typography.titleSmall)
