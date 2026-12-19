@@ -117,7 +117,7 @@ private fun CoroutineScope.server(ctx: Context, onBusy: (Boolean) -> Unit = {}, 
     } catch (e: GroupError) {
         toast(ctx, e.message ?: "Server error")
     } catch (e: Exception) {
-        toast(ctx, "No connection to the server. Check the internet.")
+        toast(ctx, "Could not reach the server. Check the internet, or try mobile data instead of Wi-Fi.")
     } finally {
         onBusy(false)
     }
@@ -259,7 +259,8 @@ private fun Step(number: Int, title: String, body: String) {
 @Composable
 private fun FullPage(title: String, onClose: () -> Unit, busy: Boolean, bottom: (@Composable () -> Unit)? = null,
                      content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val gap = phoneBarHeight()
+    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Scaffold(
             Modifier.fillMaxSize().imePadding(),
             topBar = {
@@ -269,7 +270,7 @@ private fun FullPage(title: String, onClose: () -> Unit, busy: Boolean, bottom: 
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             },
-            bottomBar = { if (bottom != null) Box(Modifier.navigationBarsPadding().padding(16.dp)) { bottom() } },
+            bottomBar = { Box(Modifier.padding(bottom = gap)) { if (bottom != null) Box(Modifier.padding(16.dp)) { bottom() } } },
         ) { pad ->
             Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
@@ -370,9 +371,10 @@ private fun AccountDialog(user: String?, onClose: () -> Unit, onDone: () -> Unit
         }
     }
 
-    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val gap = phoneBarHeight()
+    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxSize().padding(bottom = gap).imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 TextButton(enabled = !busy, onClick = onClose) { Text("Close") }
                 if (user == null) {
                     Text(if (signUp) "Create your account" else "Welcome back", style = MaterialTheme.typography.headlineMedium)
@@ -523,10 +525,14 @@ fun GroupScreen(group: Membership, onBack: () -> Unit) {
                 val i = api.info()
                 info = i
                 if (i.getJSONObject("me").getString("status") == "active") {
-                    if (i.getJSONObject("me").optBoolean("hasFace")) api.findMe()
-                    val page = api.photos(group.key, onlyMine, null)
-                    photos = page.photos; next = page.next
-                    info = api.info()
+                    val first = api.photos(group.key, onlyMine, null)       // show what is known at once
+                    photos = first.photos; next = first.next
+                    if (i.getJSONObject("me").optBoolean("hasFace")) {
+                        api.findMe()                                         // then look for new ones
+                        val page = api.photos(group.key, onlyMine, null)
+                        photos = page.photos; next = page.next
+                        info = api.info()
+                    }
                 }
             }
         } catch (e: GroupError) {
@@ -657,7 +663,12 @@ fun GroupScreen(group: Membership, onBack: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (busy && info == null) Column(Modifier.fillMaxWidth().padding(top = 96.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.onBackground)
+                        Text("Opening group\u2026", style = MaterialTheme.typography.titleSmall)
+                    }
+                    else if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (problem.isNotEmpty()) Panel("") {
                         Text(problem, color = MaterialTheme.colorScheme.error)
                         TextButton(onClick = { reload++ }) { Text("Try again") }
@@ -787,8 +798,9 @@ private fun PhotoDialog(group: Membership, photo: RemotePhoto, canSave: Boolean,
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black).padding(8.dp)) {
+    val gap = phoneBarHeight()
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(bottom = gap).padding(8.dp)) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val full = remember(bytes) { bytes?.let { bitmapOf(it)?.asImageBitmap() } }
                 if (full != null) Image(full, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -847,8 +859,9 @@ private fun VideoDialog(group: Membership, video: RemotePhoto, canSave: Boolean,
         catch (_: Exception) { failed = true }
     }
     DisposableEffect(video.id) { onDispose { temp.delete() } }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black).padding(8.dp)) {
+    val gap = phoneBarHeight()
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(bottom = gap).padding(8.dp)) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val ready = file
                 if (ready != null) androidx.compose.ui.viewinterop.AndroidView({ c ->
@@ -865,7 +878,7 @@ private fun VideoDialog(group: Membership, video: RemotePhoto, canSave: Boolean,
                     Text("Loading ${100 * got / maxOf(1, video.video)}%", color = Color.White)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(bottom = 24.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 TextButton(onClick = onClose) { Text("Close") }
                 if (canSave) TextButton(enabled = file != null, onClick = {
                     val from = file ?: return@TextButton
@@ -957,7 +970,7 @@ private fun ManageDialog(group: Membership, info: JSONObject, onChanged: () -> U
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     crops.forEach { c -> bitmapOf(c)?.let { Image(it.asImageBitmap(), null, Modifier.size(64.dp).clip(CircleShape)) } }
                 }
-                Text("Approve only if this face is really this person.", style = MaterialTheme.typography.bodySmall)
+                Text("Is this really them?", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = !busy && crops.isNotEmpty(), onClick = {
                         run {

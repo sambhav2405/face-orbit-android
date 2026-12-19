@@ -169,14 +169,16 @@ fun makeSelfie(ctx: Context, shots: List<Bitmap>): Pair<Selfie?, String> {
 
 /** Face numbers from a member's selfie pictures, worked out on the admin's phone. */
 fun facesFromCrops(ctx: Context, crops: List<ByteArray>, engine: FaceEngine = Engines.fast(ctx)): List<FloatArray>? {
-    val faces = crops.take(3).map { jpeg ->
-        val tmp = File(ctx.cacheDir, "approve.jpg")
-        tmp.writeBytes(jpeg)
-        val img = ImageIO.load(ctx, Uri.fromFile(tmp), 640)
-        tmp.delete()
-        img?.let { engine.facesWithEmbeddings(it).maxByOrNull { f -> f.face.width }?.emb } ?: return null
+    fun read(jpeg: ByteArray): FloatArray? {
+        val crop = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
+        // room around the face: a face that fills the whole picture is easy to miss
+        val wide = Bitmap.createBitmap(crop.width * 2, crop.height * 2, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(wide).apply { drawColor(android.graphics.Color.GRAY); drawBitmap(crop, crop.width / 2f, crop.height / 2f, null) }
+        return engine.facesWithEmbeddings(ImageIO.toRgb(wide)).maxByOrNull { it.face.width }?.emb
     }
-    return faces.takeIf { it.isNotEmpty() && samePerson(it) }
+    val front = read(crops.firstOrNull() ?: return null) ?: return null       // the front view is a must
+    val sides = crops.drop(1).take(2).mapNotNull { read(it) }.filter { FaceEngine.dot(front, it) >= 0.30f }
+    return listOf(front) + sides
 }
 
 data class PhotoSearchResult(val people: List<Person>, val togetherCount: Int, val hasCache: Boolean)

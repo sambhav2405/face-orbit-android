@@ -143,8 +143,9 @@ fun LiveSelfie(blink: Boolean = true, onResult: (Selfie?, String) -> Unit) {
         onPauseOrDispose { }
     }
 
-    Dialog(onDismissRequest = { finish(null, "") }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val gap = phoneBarHeight()
+    Dialog(onDismissRequest = { finish(null, "") }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(bottom = gap).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (working) "Checking…" else text, color = Color.White, style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(vertical = 16.dp))
             LinearProgressIndicator(progress = { step / total.toFloat() }, Modifier.fillMaxWidth())

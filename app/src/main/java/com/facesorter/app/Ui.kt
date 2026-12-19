@@ -136,3 +136,7 @@ fun ActionTile(icon: ImageVector, title: String, note: String, modifier: Modifie
         }
     }
 }
+
+/** Height of the phone's own navigation bar. Read it BEFORE opening a Dialog: inside one, Android reports nothing. */
+@Composable
+fun phoneBarHeight(): androidx.compose.ui.unit.Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

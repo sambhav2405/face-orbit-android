@@ -56,8 +56,9 @@ fun QrScan(onResult: (String?) -> Unit) {
     }
     LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
 
-    Dialog(onDismissRequest = { finish(null) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+    val gap = phoneBarHeight()
+    Dialog(onDismissRequest = { finish(null) }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).padding(bottom = gap)) {
             if (allowed) {
                 val worker = remember { Executors.newSingleThreadExecutor() }
                 val view = remember { PreviewView(ctx) }
