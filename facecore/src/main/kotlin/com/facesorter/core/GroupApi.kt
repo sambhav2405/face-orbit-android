@@ -116,6 +116,14 @@ class PhotoPage(val photos: List<RemotePhoto>, val next: String?)
 class GroupApi(private val server: String, private val token: String? = null) {
 
     private fun call(method: String, path: String, body: ByteArray? = null): ByteArray {
+        try { return callOnce(method, path, body) } catch (e: GroupError) {
+            // a busy server sometimes fails once; one more try for calls that are safe to repeat
+            if (e.status in 500..599 && (method == "GET" || path.endsWith("/approve") || path.endsWith("/match"))) { Thread.sleep(1500); return callOnce(method, path, body) }
+            throw e
+        }
+    }
+
+    private fun callOnce(method: String, path: String, body: ByteArray? = null): ByteArray {
         val c = URL(server.trimEnd('/') + path).openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
@@ -133,7 +141,10 @@ class GroupApi(private val server: String, private val token: String? = null) {
             val status = c.responseCode
             if (status in 200..299) return c.inputStream.use { it.readBytes() }
             val text = c.errorStream?.use { it.readBytes().decodeToString() } ?: ""
-            val message = try { JSONObject(text).getString("error") } catch (_: Exception) { "Server error $status" }
+            // not our JSON error: a crash inside the server or a Cloudflare limit. Keep its first words so the cause can be read.
+            val message = try { JSONObject(text).getString("error") } catch (_: Exception) {
+                "Server error $status" + text.trim().replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").take(80).let { if (it.isEmpty()) "" else " ($it)" }
+            }
             throw GroupError(status, message)
         } finally {
             c.disconnect()
