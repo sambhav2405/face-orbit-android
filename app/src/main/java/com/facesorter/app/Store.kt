@@ -226,16 +226,22 @@ object Gallery {
     }
 
     /** album == null -> whole gallery. Our own output album is always skipped so copies are never re-scanned. */
-    fun images(ctx: Context, album: String?): List<GalleryImage> {
+    fun images(ctx: Context, album: String?, fromMs: Long = 0L, toMs: Long = 0L): List<GalleryImage> {
         val out = ArrayList<GalleryImage>()
         val proj = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE,
-            MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH)
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH,
+            MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED)
         ctx.contentResolver.query(coll, proj, null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
             while (c.moveToNext()) {
                 val rel = c.getString(4) ?: ""
                 if (rel.startsWith("Pictures/FaceSorter") || rel.startsWith("Pictures/FaceOrbit")) continue
                 val bucket = c.getString(3) ?: "?"
                 if (album != null && bucket != album) continue
+                if (fromMs > 0L || toMs > 0L) {
+                    val taken = c.getLong(5).let { if (it > 0L) it else c.getLong(6) * 1000L }
+                    if (fromMs > 0L && taken < fromMs) continue
+                    if (toMs > 0L && taken > toMs) continue
+                }
                 val id = c.getLong(0)
                 out.add(GalleryImage(id, ContentUris.withAppendedId(coll, id), c.getString(1) ?: "img_$id.jpg", c.getString(2) ?: "image/jpeg", bucket))
             }

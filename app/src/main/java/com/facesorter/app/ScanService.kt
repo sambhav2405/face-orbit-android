@@ -81,6 +81,8 @@ class ScanService : Service() {
         val album = intent?.getStringExtra("album")
         val thr = intent?.getFloatExtra("thr", 0.40f) ?: 0.40f
         val everyone = intent?.getBooleanExtra("everyone", true) ?: true
+        val fromMs = intent?.getLongExtra("fromMs", 0L) ?: 0L
+        val toMs = intent?.getLongExtra("toMs", 0L) ?: 0L
 
         val ch = "scan"
         val nm = getSystemService(NotificationManager::class.java)
@@ -114,7 +116,7 @@ class ScanService : Service() {
                     ScanState.ui.value = ScanUi(phase = "Done", message = message)
                 }
                 else if (mode == "gupload" || mode == "gsave") group(mode, intent?.getStringExtra("group"), intent?.getBooleanExtra("onlyMine", true) ?: true) { t, d, tot -> nm.notify(1, notif(t, d, tot)) }
-                else run(mode, album, thr, everyone) { t, d, tot -> nm.notify(1, notif(t, d, tot)) }
+                else run(mode, album, thr, everyone, fromMs, toMs) { t, d, tot -> nm.notify(1, notif(t, d, tot)) }
             } catch (e: Throwable) {
                 ScanState.ui.value = ScanState.ui.value.copy(running = false, message = "Error: ${e.message}")
             } finally {
@@ -126,7 +128,7 @@ class ScanService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun run(mode: String, album: String?, thr: Float, everyone: Boolean, notify: (String, Int, Int) -> Unit) {
+    private suspend fun run(mode: String, album: String?, thr: Float, everyone: Boolean, fromMs: Long, toMs: Long, notify: (String, Int, Int) -> Unit) {
         val ctx = applicationContext
         Engines.fallenBack = false
         val engine = Engines.get(ctx)                   // first: if Accurate cannot load, the files below must already be the Fast ones
@@ -138,7 +140,7 @@ class ScanService : Service() {
         val items: List<Item> = if (mode == "picked") {
             ScanState.pickedUris.map { u -> Gallery.nameAndMime(ctx, u).let { Item("u:$u", u, it.first, it.second) } }
         } else {
-            Gallery.images(ctx, if (mode == "album") album else null).map { Item(it.key, it.uri, it.name, it.mime) }
+            Gallery.images(ctx, if (mode == "album") album else null, fromMs, toMs).map { Item(it.key, it.uri, it.name, it.mime) }
         }
         val todo = items.filter { it.key !in cache.map }
         var done = 0

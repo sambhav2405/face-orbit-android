@@ -709,10 +709,28 @@ private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChan
     var confirmResort by remember { mutableStateOf(false) }
     var keepNamed by remember { mutableStateOf(true) }
     var clearFaceCache by remember { mutableStateOf(false) }
+    var period by remember { mutableStateOf("all") }   // all | year | 30d | custom
+    var fromMs by remember { mutableLongStateOf(0L) }
+    var toMs by remember { mutableLongStateOf(0L) }
+
+    fun applyPeriod(p: String) {
+        period = p
+        val cal = java.util.Calendar.getInstance()
+        val now = System.currentTimeMillis()
+        when (p) {
+            "all" -> { fromMs = 0L; toMs = 0L }
+            "year" -> {
+                cal.set(cal.get(java.util.Calendar.YEAR), 0, 1, 0, 0, 0); cal.set(java.util.Calendar.MILLISECOND, 0)
+                fromMs = cal.timeInMillis; toMs = now
+            }
+            "30d" -> { fromMs = now - 30L * 86_400_000L; toMs = now }
+        }
+    }
 
     val pickScan = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { picked = it }
     fun start() {
         val i = Intent(ctx, ScanService::class.java).putExtra("mode", mode).putExtra("album", album).putExtra("thr", thr).putExtra("everyone", everyone)
+            .putExtra("fromMs", fromMs).putExtra("toMs", toMs)
         if (mode == "picked") ScanState.pickedUris = picked
         ContextCompat.startForegroundService(ctx, i)
     }
@@ -745,6 +763,33 @@ private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChan
         if (mode == "picked") item {
             OutlinedButton(onClick = { pickScan.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = !ui.running) {
                 Text(if (picked.isEmpty()) "Choose photos" else "${picked.size} photos chosen – change")
+            }
+        }
+        if (mode != "picked") item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Time period", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("all" to "All time", "year" to "This year", "30d" to "Last 30d", "custom" to "Custom").forEach { (k, label) ->
+                        FilterChip(selected = period == k, onClick = { if (!ui.running) applyPeriod(k) }, label = { Text(label) })
+                    }
+                }
+                if (period == "custom") {
+                    val fmt = remember { java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault()) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(modifier = Modifier.weight(1f), enabled = !ui.running, onClick = {
+                            val c = java.util.Calendar.getInstance().apply { if (fromMs > 0) timeInMillis = fromMs }
+                            android.app.DatePickerDialog(ctx, { _, y, m, d ->
+                                fromMs = java.util.Calendar.getInstance().apply { set(y, m, d, 0, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+                            }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+                        }) { Text(if (fromMs > 0) "From: ${fmt.format(fromMs)}" else "From date") }
+                        OutlinedButton(modifier = Modifier.weight(1f), enabled = !ui.running, onClick = {
+                            val c = java.util.Calendar.getInstance().apply { if (toMs > 0) timeInMillis = toMs }
+                            android.app.DatePickerDialog(ctx, { _, y, m, d ->
+                                toMs = java.util.Calendar.getInstance().apply { set(y, m, d, 23, 59, 59); set(java.util.Calendar.MILLISECOND, 999) }.timeInMillis
+                            }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+                        }) { Text(if (toMs > 0) "To: ${fmt.format(toMs)}" else "To date") }
+                    }
+                }
             }
         }
         item {
