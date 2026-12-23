@@ -41,7 +41,8 @@ object Engines {
 
     /** The small model inside the app. Groups always use this one. */
     @Synchronized fun fast(ctx: Context): FaceEngine =
-        engine ?: FaceEngine(asset(ctx, "det_500m.onnx"), asset(ctx, "w600k_mbf.onnx"), threads = threads()).also { engine = it }
+        engine ?: FaceEngine(asset(ctx, if (BuildConfig.PLAY) "yunet.onnx" else "det_500m.onnx"),
+            asset(ctx, if (BuildConfig.PLAY) "sface.onnx" else "w600k_mbf.onnx"), threads = threads()).also { engine = it }
 
     /** Whichever the person chose, for their own albums. */
     @Synchronized fun get(ctx: Context): FaceEngine {

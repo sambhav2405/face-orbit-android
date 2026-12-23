@@ -47,12 +47,17 @@ class FaceEngine(detModel: ByteArray, recModel: ByteArray, threads: Int = 4, rec
         recInput = rec.inputNames.first()
     }
 
+    /** YuNet (MIT) + SFace (Apache-2.0) are recognised by their output names; anything else is SCRFD + ArcFace. */
+    private val yunet = "cls_8" in det.outputNames
+    init { if (yunet) useSFaceScale() }
+
     var detThresh = 0.5f
     var nmsThresh = 0.4f
     private val detSize = 640
 
     // ------------------------------------------------------------------ detection
     fun detect(img: Rgb): List<Face> {
+        if (yunet) return detectYuNet(img)
         val size = detSize
         val imRatio = img.h.toFloat() / img.w
         val newH: Int
@@ -118,6 +123,51 @@ class FaceEngine(detModel: ByteArray, recModel: ByteArray, threads: Int = 4, rec
         return nms(faces)
     }
 
+    /** YuNet: 640x640, B,G,R order, values 0..255, picture in the top-left corner. */
+    private fun detectYuNet(img: Rgb): List<Face> {
+        val size = detSize
+        val scale = min(size.toFloat() / img.w, size.toFloat() / img.h)
+        val newW = max(1, (img.w * scale).toInt()); val newH = max(1, (img.h * scale).toInt())
+        val blob = FloatArray(3 * size * size)
+        val plane = size * size
+        val sx = img.w.toFloat() / newW; val sy = img.h.toFloat() / newH
+        for (y in 0 until newH) {
+            val fy = (y + 0.5f) * sy - 0.5f
+            val y0 = fy.toInt().coerceIn(0, img.h - 1); val y1 = min(y0 + 1, img.h - 1); val wy = (fy - y0).coerceIn(0f, 1f)
+            for (x in 0 until newW) {
+                val fx = (x + 0.5f) * sx - 0.5f
+                val x0 = fx.toInt().coerceIn(0, img.w - 1); val x1 = min(x0 + 1, img.w - 1); val wx = (fx - x0).coerceIn(0f, 1f)
+                for (c in 0..2) {
+                    val v = (ch(img, x0, y0, c) * (1 - wx) + ch(img, x1, y0, c) * wx) * (1 - wy) + (ch(img, x0, y1, c) * (1 - wx) + ch(img, x1, y1, c) * wx) * wy
+                    blob[(2 - c) * plane + y * size + x] = v
+                }
+            }
+        }
+        val names = ArrayList<String>()
+        val out = OnnxTensor.createTensor(env, FloatBuffer.wrap(blob), longArrayOf(1, 3, size.toLong(), size.toLong())).use { t ->
+            det.run(mapOf(detInput to t)).use { res ->
+                res.associate { e -> e.key to (e.value as OnnxTensor).floatBuffer.let { fb -> FloatArray(fb.remaining()).also { fb.get(it) } } }
+            }
+        }
+        val faces = ArrayList<Face>()
+        for (stride in intArrayOf(8, 16, 32)) {
+            val cls = out.getValue("cls_$stride"); val obj = out.getValue("obj_$stride")
+            val box = out.getValue("bbox_$stride"); val kps = out.getValue("kps_$stride")
+            val g = size / stride
+            for (row in 0 until g) for (col in 0 until g) {
+                val i = row * g + col
+                val s = sqrt(cls[i].coerceIn(0f, 1f) * obj[i].coerceIn(0f, 1f))
+                if (s < 0.8f) continue
+                val cx = (col + box[i * 4]) * stride; val cy = (row + box[i * 4 + 1]) * stride
+                val w = kotlin.math.exp(box[i * 4 + 2]) * stride; val h = kotlin.math.exp(box[i * 4 + 3]) * stride
+                val k = FloatArray(10)
+                for (p in 0 until 5) { k[p * 2] = (kps[i * 10 + p * 2] + col) * stride / scale; k[p * 2 + 1] = (kps[i * 10 + p * 2 + 1] + row) * stride / scale }
+                faces.add(Face((cx - w / 2) / scale, (cy - h / 2) / scale, (cx + w / 2) / scale, (cy + h / 2) / scale, s, k))
+            }
+        }
+        return nms(faces)
+    }
+
     private fun ch(img: Rgb, x: Int, y: Int, c: Int): Float = (img.px[(y * img.w + x) * 3 + c].toInt() and 0xFF).toFloat()
 
     private fun nms(all: List<Face>): List<Face> {
@@ -171,12 +221,13 @@ class FaceEngine(detModel: ByteArray, recModel: ByteArray, threads: Int = 4, rec
             val px = u - tx; val py = v - ty
             val sx = ia * px - ib * py
             val sy = ib * px + ia * py
-            for (c in 0..2) blob[c * plane + v * sz + u] = (bilinear(img, sx.toFloat(), sy.toFloat(), c) - 127.5f) / 127.5f
+            for (c in 0..2) blob[c * plane + v * sz + u] = bilinear(img, sx.toFloat(), sy.toFloat(), c).let { if (yunet) it else (it - 127.5f) / 127.5f }   // SFace takes 0..255
         }
         val raw = OnnxTensor.createTensor(env, FloatBuffer.wrap(blob), longArrayOf(1, 3, sz.toLong(), sz.toLong())).use { t ->
             rec.run(mapOf(recInput to t)).use { res -> (res[0] as OnnxTensor).floatBuffer.let { fb -> FloatArray(fb.remaining()).also { arr -> fb.get(arr) } } }
         }
-        return l2(raw)
+        // SFace gives 128 numbers; zeros pad them to the 512 the rest of the app stores (likeness is unchanged)
+        return l2(if (raw.size == 512) raw else raw.copyOf(512))
     }
 
     /** cv2.warpAffine-like sampling: outside the image -> 0 */
@@ -199,7 +250,13 @@ class FaceEngine(detModel: ByteArray, recModel: ByteArray, threads: Int = 4, rec
             val n = sqrt(s).toFloat().coerceAtLeast(1e-9f)
             return FloatArray(v.size) { v[it] / n }
         }
-        fun dot(a: FloatArray, b: FloatArray): Float { var s = 0f; for (i in a.indices) s += a[i] * b[i]; return s }
+        fun dot(a: FloatArray, b: FloatArray): Float { var s = 0f; for (i in a.indices) s += a[i] * b[i]; return if (sfaceScale) onArcScale(s) else s }
+
+        /** Set when the albums hold SFace numbers: likeness is then translated to the scale every threshold in the app uses. */
+        @Volatile var sfaceScale = false
+        fun useSFaceScale() { sfaceScale = true }
+        // measured on LFW pairs: SFace likeness = 0.7647 * MobileFaceNet likeness + 0.1874
+        fun onArcScale(s: Float): Float = (s - 0.1874f) / 0.7647f
         fun centroid(list: List<FloatArray>): FloatArray {
             val m = FloatArray(list.first().size)
             for (e in list) for (i in m.indices) m[i] += e[i]

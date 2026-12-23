@@ -340,6 +340,9 @@ fun SmartTab(ui: ScanUi, onOpen: (Category) -> Unit, onSuggest: (Use) -> Unit) {
                 } else Button(modifier = Modifier.fillMaxWidth(), onClick = { if (!hasMedia(ctx)) perm.launch(mediaPermission()) else start() }) { Text("Check my photos") }
             }
         }
+        item {
+            Button(modifier = Modifier.fillMaxWidth(), onClick = { showRewind.value = true }) { Text("Year rewind poster") }
+        }
         item { Text("Ready to post", style = MaterialTheme.typography.titleMedium) }
         items(Use.entries.size) { i ->
             val u = Use.entries[i]

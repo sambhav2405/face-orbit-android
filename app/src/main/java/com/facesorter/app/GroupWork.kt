@@ -119,6 +119,15 @@ object Memberships {
         return byId.values.toList().also { save(ctx, it) }
     }
     fun clear(ctx: Context) { file(ctx).delete() }
+
+    private const val LINK = "faceorbit-admin:"
+    /** Everything needed to run this group from another phone or the laptop. Whoever has it controls the group. */
+    fun adminLink(m: Membership): String = LINK + android.util.Base64.encodeToString(text(listOf(m)).toByteArray(),
+        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+    fun fromLink(link: String): Membership? = try {
+        val body = link.trim().substringAfter(LINK, "")
+        if (body.isEmpty()) null else parse(String(android.util.Base64.decode(body, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING))).firstOrNull()
+    } catch (_: Exception) { null }
 }
 
 /** Re-encoding from a bitmap leaves location and camera details behind. */

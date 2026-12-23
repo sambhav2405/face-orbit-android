@@ -141,10 +141,10 @@ fun PersonScreen(
                 Column {
                     Surface(tonalElevation = 6.dp) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilledTonalButton(modifier = Modifier.weight(1f), enabled = people.size > 1, onClick = { moving = true }) { Text("Move to person") }
-                            OutlinedButton(modifier = Modifier.weight(1f), onClick = {
+                            FilledTonalButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp), enabled = people.size > 1, onClick = { moving = true }) { FitText("Move to person") }
+                            OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp), onClick = {
                                 movePhotos(store, p, null, selected); selected = emptySet(); onChanged()
-                            }) { Text("Not this person") }
+                            }) { FitText("Not this person") }
                         }
                     }
                     PhotoActions(targets()) { gone -> p.matches.removeAll(gone); p.added.removeAll(gone); store.save(); selected = emptySet(); onChanged() }

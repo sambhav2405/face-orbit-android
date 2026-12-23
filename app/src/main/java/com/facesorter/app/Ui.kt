@@ -1,5 +1,8 @@
 package com.facesorter.app
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -58,19 +61,28 @@ fun SearchField(value: String, onChange: (String) -> Unit, hint: String, modifie
     )
 }
 
-/** Two or three choices side by side; replaces rows of loose chips and radio buttons. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** One line that shrinks until the whole of it fits; a word is never cut. */
+@Composable
+fun FitText(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelLarge) {
+    var shrink by remember(text) { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    Text(text, modifier, color = color, maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
+        style = style.copy(fontSize = style.fontSize * shrink, letterSpacing = 0.sp),
+        onTextLayout = { if (it.hasVisualOverflow && shrink > 0.55f) shrink *= 0.92f })
+}
+
+/** A few choices side by side; longer words get more room. */
 @Composable
 fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(modifier.fillMaxWidth().height(48.dp).border(3.dp, Look.border, shape).clip(shape)) {
         options.forEachIndexed { i, (key, label) ->
-            SegmentedButton(key == selected, { onSelect(key) }, SegmentedButtonDefaults.itemShape(i, options.size, RoundedCornerShape(12.dp)), enabled = enabled, icon = {},
-                border = BorderStroke(3.dp, Look.border),
-                colors = SegmentedButtonDefaults.colors(activeContainerColor = Brut.Yellow, activeContentColor = Brut.OnFill, activeBorderColor = Look.border,
-                    inactiveContainerColor = Brut.White, inactiveContentColor = Brut.Ink, inactiveBorderColor = Look.border,
-                    disabledActiveContainerColor = Brut.Off, disabledInactiveContainerColor = Brut.White, disabledActiveContentColor = Brut.Ink,
-                    disabledInactiveContentColor = Color(0xFF777777), disabledActiveBorderColor = Look.border, disabledInactiveBorderColor = Look.border)) {
-                Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+            val on = key == selected
+            if (i > 0) Box(Modifier.width(3.dp).fillMaxHeight().background(Look.border))
+            Box(Modifier.weight(label.length + 5f).fillMaxHeight()
+                .background(if (on) (if (enabled) Brut.Yellow else Brut.Off) else Brut.White)
+                .selectable(on, enabled = enabled, role = Role.RadioButton) { onSelect(key) }.padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center) {
+                FitText(label, color = if (on) Brut.OnFill else if (enabled) Brut.Ink else Color(0xFF777777))
             }
         }
     }
@@ -139,4 +151,4 @@ fun ActionTile(icon: ImageVector, title: String, note: String, modifier: Modifie
 
 /** Height of the phone's own navigation bar. Read it BEFORE opening a Dialog: inside one, Android reports nothing. */
 @Composable
-fun phoneBarHeight(): androidx.compose.ui.unit.Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+fun phoneBarHeight(): androidx.compose.ui.unit.Dp = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), 48.dp)   // never less than a 3-button bar

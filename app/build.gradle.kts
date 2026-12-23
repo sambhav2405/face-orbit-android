@@ -13,8 +13,8 @@ android {
         applicationId = "com.sambhavjain.faceorbit"
         minSdk = 29
         targetSdk = 36
-        versionCode = 36
-        versionName = "1.31.0"
+        versionCode = 38
+        versionName = "1.33.0"
         ndk { abiFilters += listOf("arm64-v8a") }       // all current phones; keeps the APK small
     }
     // upload key: kept in keystore.properties + upload-key.jks next to this project (never share them)
@@ -31,23 +31,43 @@ android {
     }
     buildTypes {
         release {
+            buildConfigField("boolean", "PLAY", "false")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("upload")
         }
+        debug { buildConfigField("boolean", "PLAY", "false") }
+        // The Play Store build: `gradle :app:bundlePlay`. Only publishable face models, no self-update.
+        create("play") {
+            initWith(getByName("release"))
+            buildConfigField("boolean", "PLAY", "true")
+            matchingFallbacks += "release"
+        }
+        // The personal edition with the InsightFace models, installed beside the Play one: `gradle :app:assemblePro`
+        create("pro") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".pro"
+            matchingFallbacks += "release"
+        }
     }
+    sourceSets.getByName("pro").assets.srcDir("src/release/assets")
+    // the InsightFace models (non-commercial) are in the builds shared outside Play only
+    sourceSets.getByName("debug").assets.srcDir("src/release/assets")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     androidResources { noCompress += listOf("onnx", "tflite") }
     packaging {
         resources.excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/*.kotlin_module", "DebugProbesKt.bin")
     }
 }
+
+// Play needs a version code above anything already uploaded there
+androidComponents { onVariants(selector().withBuildType("play")) { v -> v.outputs.forEach { it.versionCode.set(103); it.versionName.set("2.0.3") } } }
 
 dependencies {
     implementation(project(":facecore"))

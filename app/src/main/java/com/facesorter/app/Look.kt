@@ -191,8 +191,10 @@ fun AboutScreen(onClose: () -> Unit) {
             Button(onClick = { open("mailto:jainsambhav877@gmail.com") }, Modifier.fillMaxWidth()) { Text("Email: jainsambhav877@gmail.com") }
             OutlinedButton(onClick = { open("https://sambhav2405.github.io/apps/") }, Modifier.fillMaxWidth()) { Text("More apps") }
             OutlinedButton(onClick = { open("https://github.com/sambhav2405/face-orbit-android") }, Modifier.fillMaxWidth()) { Text("Source code") }
-            OutlinedButton(onClick = { (ctx as? android.app.Activity)?.let { Updater.check(it, "face-orbit-android", "FaceOrbit.apk", byHand = true) } }, Modifier.fillMaxWidth()) { Text("Check for update") }
-            Text("Face models: InsightFace (non-commercial research use). ONNX Runtime, LiteRT, ML Kit and Coil are open source. Photos stay on this phone.",
+            if (!BuildConfig.PLAY) OutlinedButton(onClick = { (ctx as? android.app.Activity)?.let { Updater.check(it, "face-orbit-android", if (BuildConfig.BUILD_TYPE == "pro") "FaceOrbitPro.apk" else "FaceOrbit.apk", byHand = true) } }, Modifier.fillMaxWidth()) { Text("Check for update") }
+            if (BuildConfig.PLAY) OutlinedButton(onClick = { open("https://faceorbit-groups.jainsambhav877.workers.dev/privacy") }, Modifier.fillMaxWidth()) { Text("Privacy policy") }
+            Text(if (BuildConfig.PLAY) "Open-source models and libraries: YuNet face detector (MIT, \u00a9 Shiqi Yu), SFace recogniser (Apache-2.0, OpenCV Zoo), NIMA (Apache-2.0), ONNX Runtime (MIT), LiteRT, Coil and ZXing (Apache-2.0), Google ML Kit."
+                else "Face models: InsightFace (non-commercial research use). ONNX Runtime, LiteRT, ML Kit and Coil are open source. Photos stay on this phone.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

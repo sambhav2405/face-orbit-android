@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Used only by Groups. ML Kit's usage reporting is removed below so nothing else goes online. -->
-    <permission android:name="com.sambhavjain.faceorbit.permission.READ_PEOPLE" android:protectionLevel="signature" />
+    <permission android:name="${applicationId}.permission.READ_PEOPLE" android:protectionLevel="signature" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Only for the live selfie check when joining a group. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -61,8 +61,8 @@
         </provider>
         <provider
             android:name=".PeopleProvider"
-            android:authorities="com.sambhavjain.faceorbit.people"
+            android:authorities="${applicationId}.people"
             android:exported="true"
-            android:readPermission="com.sambhavjain.faceorbit.permission.READ_PEOPLE" />
+            android:readPermission="${applicationId}.permission.READ_PEOPLE" />
     </application>
 </manifest>

@@ -144,29 +144,15 @@ fun GroupsTab(invite: String?, onInviteUsed: () -> Unit, onOpen: (Membership) ->
         return
     }
 
-    var user by remember { mutableStateOf(Account.load(ctx)?.user) }
-    var account by remember { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Share event photos privately", style = MaterialTheme.typography.titleMedium)
-                    Text(user?.let { "Logged in as $it" } ?: "Log in to create a group", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Surface(onClick = { account = true }, shape = CircleShape, color = Color.Transparent) {
-                    if (user != null) Initial(user!!) else Box(Modifier.size(46.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
-                        contentAlignment = Alignment.Center) { Icon(Icons.Default.Person, "Log in") }
-                }
-            }
-        }
+        item { Text("Share event photos privately", style = MaterialTheme.typography.titleMedium) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                Button(modifier = Modifier.weight(1f).height(52.dp), onClick = { if (user == null) account = true else create = true }) {
-                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("New group")
+                Button(modifier = Modifier.weight(1f).height(52.dp), onClick = { create = true }) {
+                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); FitText("New group")
                 }
-                FilledTonalButton(modifier = Modifier.weight(1f).height(52.dp), onClick = { joinText = ""; join = true }) { Text("Join with invite") }
+                FilledTonalButton(modifier = Modifier.weight(1f).height(52.dp), contentPadding = PaddingValues(horizontal = 8.dp), onClick = { joinText = ""; join = true }) { FitText("Join with invite") }
             }
         }
         item {
@@ -174,7 +160,7 @@ fun GroupsTab(invite: String?, onInviteUsed: () -> Unit, onOpen: (Membership) ->
         }
         if (list.isEmpty()) item {
             Panel("How it works") {
-                Step(1, "Make a group", "For a wedding, trip or function. Log in once to create it.")
+                Step(1, "Make a group", "For a wedding, trip or function. No account or password.")
                 Step(2, "Send the invite", "Friends join by link or QR and take a short selfie.")
                 Step(3, "Everyone gets their photos", "Each person sees the photos they are in, even when your phone is off.")
             }
@@ -196,14 +182,14 @@ fun GroupsTab(invite: String?, onInviteUsed: () -> Unit, onOpen: (Membership) ->
         item {
             Row(Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Default.Lock, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Photos are encrypted on your phone before upload; the key travels only inside the invite. " +
+                Text((if (BuildConfig.PLAY) "Everyone in a group should use Face Orbit from the Play Store: faces from other versions are not matched. " else "") +
+                    "Photos are encrypted on your phone before upload; the key travels only inside the invite. " +
                     "Face numbers are scrambled with the same key before they reach the server.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 
-    if (account) AccountDialog(user, onClose = { account = false }) { account = false; user = Account.load(ctx)?.user; list = Memberships.load(ctx) }
     if (create) CreateDialog(onClose = { create = false }) { m -> create = false; list = Memberships.load(ctx); onOpen(m) }
     if (join) JoinDialog(joinText, onClose = { join = false }) { m -> join = false; list = Memberships.load(ctx); onOpen(m) }
 }
@@ -309,7 +295,7 @@ private fun CreateDialog(onClose: () -> Unit, onDone: (Membership) -> Unit) {
                     val r = GroupApi(GROUP_SERVER).create(JSONObject().put("name", name.trim()).put("adminName", me.trim())
                         .put("shareAll", shareAll).put("approval", approval)
                         .put("uploadByAll", uploadByAll).put("allowDownload", download).put("days", days),
-                        Account.load(ctx) ?: throw GroupError(401, "Sign in first"))
+                        Account.load(ctx))
                     made = Membership(r.getString("groupId"), name.trim(), r.getString("memberId"), r.getString("token"), key, true)
                     Memberships.add(ctx, made!!)
                     prefs.edit().putString("me", me.trim()).apply()
@@ -337,99 +323,6 @@ private fun CreateDialog(onClose: () -> Unit, onDone: (Membership) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AccountDialog(user: String?, onClose: () -> Unit, onDone: () -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var signUp by rememberSaveable { mutableStateOf(false) }
-    var name by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var again by remember { mutableStateOf("") }
-    var show by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    var confirmDelete by remember { mutableStateOf(false) }
-
-    fun submit() {
-        error = when {
-            !Regex("[A-Za-z0-9_.]{4,24}").matches(name.trim()) -> "User name: 4 to 24 letters or numbers, no spaces."
-            password.length < 8 -> "Password needs at least 8 characters."
-            signUp && password != again -> "The two passwords are not the same."
-            else -> ""
-        }
-        if (error.isNotEmpty()) return
-        busy = true
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { if (signUp) Account.signUp(ctx, name, password) else Account.logIn(ctx, name, password) }
-                toast(ctx, if (signUp) "Account created" else "Logged in")
-                onDone()
-            } catch (e: GroupError) { error = e.message ?: "Server error" }
-            catch (e: Exception) { error = "No connection. Check the internet." }
-            busy = false
-        }
-    }
-
-    val gap = phoneBarHeight()
-    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(bottom = gap).imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                TextButton(enabled = !busy, onClick = onClose) { Text("Close") }
-                if (user == null) {
-                    Text(if (signUp) "Create your account" else "Welcome back", style = MaterialTheme.typography.headlineMedium)
-                    Text("An account lets you create groups, get them back on a new phone, and upload to them from your laptop. " +
-                        "You do not need one to join a group or to sort photos.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!signUp, { signUp = false; error = "" }, { Text("Log in") })
-                        FilterChip(signUp, { signUp = true; error = "" }, { Text("Create account") })
-                    }
-                    val look = if (show) VisualTransformation.None else PasswordVisualTransformation()
-                    val keys = KeyboardOptions(keyboardType = KeyboardType.Password)
-                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("User name") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
-                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, singleLine = true,
-                        visualTransformation = look, keyboardOptions = keys,
-                        trailingIcon = { TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") } })
-                    if (signUp) {
-                        OutlinedTextField(again, { again = it }, Modifier.fillMaxWidth(), label = { Text("Password again") }, singleLine = true,
-                            visualTransformation = look, keyboardOptions = keys)
-                        Text("No email or phone number is asked, so a forgotten password cannot be reset. Write it down.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-                    Button(enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), onClick = { submit() }) {
-                        if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        else Text(if (signUp) "Create account" else "Log in")
-                    }
-                } else {
-                    Text(user, style = MaterialTheme.typography.headlineMedium)
-                    Text("You are logged in. Your group list is saved, locked with your password.\n\n" +
-                        "On the laptop app press Cloud groups and log in with the same name and password.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { Account.signOut(ctx); onDone() }) { Text("Log out") }
-                    Text("Logging out removes the group list from this phone. Log in again to get it back.", style = MaterialTheme.typography.bodySmall)
-                    HorizontalDivider()
-                    TextButton(enabled = !busy, onClick = { confirmDelete = true }) { Text("Delete account", color = MaterialTheme.colorScheme.error) }
-                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-            }
-        }
-    }
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text("Delete your account?") },
-        text = { Text("Your account and every group you created are deleted for everyone. This cannot be undone.") },
-        confirmButton = {
-            TextButton(onClick = {
-                confirmDelete = false
-                scope.server(ctx, { busy = it }, { GroupApi(GROUP_SERVER).deleteAccount(Account.load(ctx)!!); Account.signOut(ctx) }) { onDone() }
-            }) { Text("Delete") }
-        },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
-    )
-}
-
 @Composable
 private fun JoinDialog(initial: String, onClose: () -> Unit, onDone: (Membership) -> Unit) {
     val ctx = LocalContext.current
@@ -446,6 +339,8 @@ private fun JoinDialog(initial: String, onClose: () -> Unit, onDone: (Membership
     val parsed = GroupCrypto.parseInvite(invite)
     var scan by remember { mutableStateOf(false) }
     if (scan) QrScan { text -> scan = false; if (text != null) invite = text }
+    val adminGroup = Memberships.fromLink(invite)
+    LaunchedEffect(adminGroup?.groupId) { if (adminGroup != null) { Memberships.add(ctx, adminGroup); onDone(adminGroup) } }
     FullPage("Join a group", onClose, busy, bottom = {
         Button(enabled = !busy && agree && parsed != null && me.isNotBlank() && selfie != null, modifier = Modifier.fillMaxWidth().height(52.dp), onClick = {
                 var made: Membership? = null
@@ -621,6 +516,11 @@ fun GroupScreen(group: Membership, onBack: () -> Unit) {
                             DropdownMenu(menu, { menu = false }) {
                                 if (isActive) DropdownMenuItem({ Text("Refresh") }, { menu = false; reload++ })
                                 if (canSave && photos.isNotEmpty()) DropdownMenuItem({ Text("Save all to phone") }, { menu = false; work("gsave") }, enabled = !ui.running)
+                                if (group.admin) DropdownMenuItem({ Text("Use on another phone or laptop") }, {
+                                    menu = false
+                                    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("admin link", Memberships.adminLink(group)))
+                                    toast(ctx, "Admin link copied. Paste it under Join on your other device. Do not send it to anyone else.")
+                                })
                                 DropdownMenuItem({ Text(if (group.admin) "Delete group" else "Leave group", color = MaterialTheme.colorScheme.error) },
                                     { menu = false; leave = true })
                             }
@@ -676,7 +576,8 @@ fun GroupScreen(group: Membership, onBack: () -> Unit) {
                     if (ui.running) ProgressCard(ui.phase, ui.done, ui.total, { ScanState.cancel = true })
                     else if (ui.message.isNotEmpty()) Text(ui.message, style = MaterialTheme.typography.bodySmall)
                     if (info != null && !isActive) {
-                        EmptyState(Icons.Default.Lock, "Waiting for approval", "The admin has to let you in. Check again after a while.")
+                        EmptyState(Icons.Default.Lock, "Waiting for approval", "The admin has to let you in. This page checks by itself.")
+                        LaunchedEffect(info) { kotlinx.coroutines.delay(8000); reload++ }
                         FilledTonalButton(onClick = { reload++ }, modifier = Modifier.fillMaxWidth()) { Text("Check again") }
                     }
                     if (waiting > 0) Panel("") {

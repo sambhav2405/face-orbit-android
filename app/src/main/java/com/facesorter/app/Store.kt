@@ -40,9 +40,15 @@ class PeopleStore(private val ctx: Context, lazy: Boolean = false) {
 
     init { if (!lazy) load() }   // lazy: the screen fills it from a background thread, so a big list never blocks start-up
 
-    fun load() {
+    companion object {
+        /** The albums in another file (used when moving between face models). */
+        fun read(ctx: Context, from: File): List<Person> = PeopleStore(ctx, lazy = true).also { it.load(from) }.people
+    }
+
+    fun load(source: File = file) {
         people.clear()
-        if (!file.exists()) return
+        if (!source.exists()) return
+        val file = source
         val arr = JSONArray(file.readText())
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)

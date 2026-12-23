@@ -43,12 +43,12 @@ object GroupCrypto {
      * Turns face numbers with a secret rotation taken from the group key. Likeness between two faces stays the same,
      * so the server can still match them, but the numbers cannot be compared with faces from anywhere else.
      */
-    fun scramble(key: ByteArray, emb: FloatArray): FloatArray {
+    fun scramble(key: ByteArray, emb: FloatArray, label: String = "face-rotation"): FloatArray {
         require(emb.size == 512)
         val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }
         var block = ByteArray(0); var used = 0; var counter = 0
         fun byte(): Int {
-            if (used == block.size) { block = mac.doFinal("face-rotation-${counter++}".toByteArray()); used = 0 }
+            if (used == block.size) { block = mac.doFinal("$label-${counter++}".toByteArray()); used = 0 }
             return block[used++].toInt() and 0xFF
         }
         var v = emb.copyOf()
@@ -76,10 +76,23 @@ object GroupCrypto {
     }
 
     /** Scrambled face numbers, 512 signed bytes per face. Several faces (views of one person) are joined. */
-    fun faceText(key: ByteArray, faces: List<FloatArray>): String {
+    /**
+     * The server compares raw numbers at one fixed limit (0.45) and cannot know which model made them.
+     * SFace numbers therefore use their own secret rotation, so they never match numbers from the other model, and
+     * carry one extra value (+ for a member, - for a face in a photo) that raises the limit between them to SFace's
+     * equal of 0.45, which is 0.53. SFace leaves places 128..511 empty, so place 511 is free for it.
+     */
+    private fun forServer(emb: FloatArray, member: Boolean): FloatArray {
+        val c = 0.052f
+        val v = FloatArray(512) { emb[it] * kotlin.math.sqrt(1 - c) }
+        v[511] = if (member) kotlin.math.sqrt(c) else -kotlin.math.sqrt(c)
+        return v
+    }
+
+    fun faceText(key: ByteArray, faces: List<FloatArray>, member: Boolean = true): String {
         val out = ByteArray(512 * faces.size)
         faces.forEachIndexed { n, f ->
-            val s = scramble(key, f)
+            val s = if (FaceEngine.sfaceScale) scramble(key, forServer(f, member), "face-rotation-sface") else scramble(key, f)
             for (i in 0 until 512) out[n * 512 + i] = Math.round(s[i] * 500f).coerceIn(-127, 127).toByte()
         }
         return Base64.getEncoder().encodeToString(out)
@@ -143,8 +156,8 @@ class GroupApi(private val server: String, private val token: String? = null) {
     private fun json(method: String, path: String, body: JSONObject? = null) =
         JSONObject(call(method, path, body?.toString()?.toByteArray()).decodeToString())
 
-    fun create(options: JSONObject, account: AccountKeys): JSONObject =
-        json("POST", "/v1/groups", options.put("user", account.user).put("auth", account.auth))
+    fun create(options: JSONObject, account: AccountKeys? = null): JSONObject =
+        json("POST", "/v1/groups", if (account == null) options else options.put("user", account.user).put("auth", account.auth))
 
     private fun who(a: AccountKeys) = JSONObject().put("user", a.user).put("auth", a.auth)
     fun signUp(a: AccountKeys) { json("POST", "/v1/account/new", who(a)) }
@@ -193,7 +206,7 @@ class GroupApi(private val server: String, private val token: String? = null) {
         val meta = JSONObject()
             .put("hash", GroupCrypto.fingerprint(key, original))
             .put("thumb", Base64.getEncoder().encodeToString(GroupCrypto.seal(key, thumbJpeg, "thumb")))
-            .put("faces", org.json.JSONArray().also { a -> faces.take(60).forEach { a.put(GroupCrypto.faceText(key, listOf(it))) } })
+            .put("faces", org.json.JSONArray().also { a -> faces.take(60).forEach { a.put(GroupCrypto.faceText(key, listOf(it), member = false)) } })
             .toString().toByteArray()
         val sealed = GroupCrypto.seal(key, jpeg, "photo")
         val body = ByteArrayOutputStream(4 + meta.size + sealed.size)

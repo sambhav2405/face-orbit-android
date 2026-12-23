@@ -42,6 +42,7 @@ object Updater {
     @Volatile private var dialogShowing = false
 
     fun check(activity: Activity, repo: String, asset: String, byHand: Boolean = false) {
+        if (BuildConfig.PLAY) return                       // the Play Store updates this build
         val app = activity.applicationContext
         val prefs = app.getSharedPreferences("updater", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
@@ -93,6 +94,7 @@ object Updater {
 
     /** Lightweight read-only version status check for the Settings screen. */
     fun fetchStatus(ctx: Context, repo: String, onDone: (current: String, latest: String?, hasUpdate: Boolean, error: String?) -> Unit) {
+        if (BuildConfig.PLAY) return
         val app = ctx.applicationContext
         val current = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "?" }.getOrDefault("?")
         val main = Handler(Looper.getMainLooper())

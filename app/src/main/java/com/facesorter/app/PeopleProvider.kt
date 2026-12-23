@@ -70,7 +70,7 @@ class PeopleProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
 
     companion object {
-        const val AUTH = "com.sambhavjain.faceorbit.people"
-        const val PERM = "com.sambhavjain.faceorbit.permission.READ_PEOPLE"
+        const val AUTH = BuildConfig.APPLICATION_ID + ".people"
+        const val PERM = BuildConfig.APPLICATION_ID + ".permission.READ_PEOPLE"
     }
 }

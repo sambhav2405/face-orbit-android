@@ -137,6 +137,8 @@ fun LiveSelfie(blink: Boolean = true, onResult: (Selfie?, String) -> Unit) {
         denied = !ok
     }
     LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
+    // load the face model while the person follows the steps, so "Checking" is short
+    LaunchedEffect(Unit) { withContext(Dispatchers.Default) { runCatching { Engines.fast(ctx) } } }
     // coming back from Settings with the permission switched on
     LifecycleResumeEffect(Unit) {
         allowed = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -188,8 +190,10 @@ fun LiveSelfie(blink: Boolean = true, onResult: (Selfie?, String) -> Unit) {
                                     try {
                                         if (!closed && !sent) {
                                             val frame = upright(image)
-                                            val found = com.google.android.gms.tasks.Tasks.await(detector.process(InputImage.fromBitmap(frame, 0)))
-                                            val message = check.see(found, frame.width) { frame }
+                                            // look for the face in a small copy, so a blink or a head turn is caught at once
+                                            val small = if (frame.width > 480) Bitmap.createScaledBitmap(frame, 480, frame.height * 480 / frame.width, true) else frame
+                                            val found = com.google.android.gms.tasks.Tasks.await(detector.process(InputImage.fromBitmap(small, 0)))
+                                            val message = check.see(found, small.width) { frame }
                                             val at = check.index
                                             val finished = check.done
                                             if (finished) sent = true

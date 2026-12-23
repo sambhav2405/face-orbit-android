@@ -91,9 +91,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Updater.check(this, "face-orbit-android", "FaceOrbit.apk")
+        Updater.check(this, "face-orbit-android", if (BuildConfig.BUILD_TYPE == "pro") "FaceOrbitPro.apk" else "FaceOrbit.apk")
         if (savedInstanceState == null) takeInvite(intent)
         Look.load(this)
+        FaceModel.moveAlbumsForPlay(this)
+        FaceModel.importFromOriginal(this)
         setContent {
             val d = androidx.compose.ui.platform.LocalDensity.current
             val bright = Look.barStyle == "classic" || !Look.dark
@@ -199,6 +201,7 @@ fun App() {
 
     var showAbout by rememberSaveable { mutableStateOf(false) }
     if (showAbout) { AboutScreen { showAbout = false }; return }
+    if (showRewind.value) { RewindScreen { showRewind.value = false }; return }
     if (showLook) { LookScreen { showLook = false }; return }
     category?.let { c -> CategoryScreen(c) { category = null }; return }
     use?.let { u -> SuggestScreen(u) { use = null }; return }
@@ -226,7 +229,7 @@ fun App() {
         else Scaffold(
             topBar = {
                 CenterAlignedTopAppBar(
-                    title = { Text(listOf("Face Orbit", "People", "Scan", "Best & clean", "Groups")[tab], fontWeight = FontWeight.SemiBold) },
+                    title = { Text(listOf(if (BuildConfig.BUILD_TYPE == "pro") "Face Orbit PRO" else "Face Orbit", "People", "Scan", "Best & clean", "Groups")[tab], fontWeight = FontWeight.SemiBold) },
                     actions = {
                         IconButton(onClick = { showSettings = true }) {
                             Icon(Icons.Default.Settings, "Settings")
@@ -277,6 +280,8 @@ private fun SettingsDialog(ui: ScanUi, onClose: () -> Unit, onLook: () -> Unit, 
     var hasUpdate by remember { mutableStateOf(false) }
     var updateErr by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
+    var guideOpen by remember { mutableStateOf(false) }
+    if (guideOpen) SetupGuide { guideOpen = false }
     val modelChanges by FaceModel.changes.collectAsStateWithLifecycle()
     val accurateOn = remember(modelChanges) { FaceModel.accurate(ctx) }
     val accurateDownloaded = remember(modelChanges) { FaceModel.model(ctx).exists() }
@@ -292,12 +297,17 @@ private fun SettingsDialog(ui: ScanUi, onClose: () -> Unit, onLook: () -> Unit, 
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Settings") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Card(Modifier.fillMaxWidth()) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 72.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    Spacer(Modifier.width(6.dp))
+                    Text("Settings", style = MaterialTheme.typography.headlineSmall)
+                }
+                SettingsRow("Setup guide", "Groups, laptop, rewind: how everything works") { guideOpen = true }
+                SettingsRow("Look and bottom bar", "Theme, colour, size and tabs", onLook)
+                if (!BuildConfig.PLAY) Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("App updates", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text("Installed: v$installedVer", style = MaterialTheme.typography.bodyMedium)
@@ -323,32 +333,40 @@ private fun SettingsDialog(ui: ScanUi, onClose: () -> Unit, onLook: () -> Unit, 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    if (activity != null) Updater.check(activity, "face-orbit-android", "FaceOrbit.apk", byHand = true)
+                                    if (activity != null) Updater.check(activity, "face-orbit-android", if (BuildConfig.BUILD_TYPE == "pro") "FaceOrbitPro.apk" else "FaceOrbit.apk", byHand = true)
                                     refreshKey++
                                 },
                             ) { Text(if (hasUpdate && latestVer != null) "Update to v$latestVer" else "Check for update") }
                         }
                     }
                 }
-                Button(onClick = onLook, modifier = Modifier.fillMaxWidth()) { Text("Look and bottom bar") }
-                OutlinedButton(onClick = onAbout, modifier = Modifier.fillMaxWidth()) { Text("About and developer") }
-                Card(Modifier.fillMaxWidth()) {
+                if (!BuildConfig.PLAY) Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FaceModelChoice(enabled = !ui.running)
                         if (accurateDownloaded && !accurateOn) Text("Accurate model is downloaded.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                TextButton(
-                    enabled = !ui.running,
-                    onClick = {
+                SettingsRow("Clear scan memory", if (ui.running) "Wait for the scan to finish" else "The next scan reads every photo again. Albums stay.") {
+                    if (!ui.running) {
                         FaceModel.file(ctx, "emb_cache.bin").delete()
                         Toast.makeText(ctx, "Scan memory cleared", Toast.LENGTH_SHORT).show()
-                    },
-                ) { Text("Clear scan memory") }
+                    }
+                }
+                SettingsRow("About and developer", "Version $installedVer, contact and source", onAbout)
+                Text("Your photos are sorted on this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
-    )
+        }
+    }
+}
+
+@Composable
+private fun SettingsRow(title: String, note: String, onClick: () -> Unit) {
+    Card(onClick = onClick, Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(note, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ Home
@@ -479,8 +497,8 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
             item(span = full) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button(enabled = !ui.running && !finding, modifier = Modifier.weight(1f), onClick = { msg = null; mySelfie = true }) { Text("Find me") }
-                        FilledTonalButton(enabled = !ui.running && !finding, modifier = Modifier.weight(1f), onClick = { msg = null; fromPhoto() }) { Text("From a photo") }
+                        Button(enabled = !ui.running && !finding, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp), onClick = { msg = null; mySelfie = true }) { FitText("Find me") }
+                        FilledTonalButton(enabled = !ui.running && !finding, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp), onClick = { msg = null; fromPhoto() }) { FitText("From a photo") }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                             DropdownMenu(menu, { menu = false }) {
@@ -529,7 +547,7 @@ private fun PeopleTab(people: List<Person>, store: PeopleStore, ui: ScanUi, onCh
                     AsyncImage(photo, p.name, Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).alpha(if (p.hidden) 0.45f else 1f),
                         contentScale = ContentScale.Crop)
                     Spacer(Modifier.height(6.dp))
-                    Text((if (p.fav) "\u2605 " else "") + p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text((if (p.fav) "\u2605 " else "") + p.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     Text("${p.matches.size} photos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -768,26 +786,22 @@ private fun ScanTab(people: List<Person>, ui: ScanUi, store: PeopleStore, onChan
         if (mode != "picked") item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Time period", style = MaterialTheme.typography.labelLarge)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("all" to "All time", "year" to "This year", "30d" to "Last 30d", "custom" to "Custom").forEach { (k, label) ->
-                        FilterChip(selected = period == k, onClick = { if (!ui.running) applyPeriod(k) }, label = { Text(label) })
-                    }
-                }
+                Segmented(listOf("all" to "All", "year" to "This year", "30d" to "30 days", "custom" to "Dates"), period, { applyPeriod(it) }, enabled = !ui.running)
                 if (period == "custom") {
                     val fmt = remember { java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault()) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(modifier = Modifier.weight(1f), enabled = !ui.running, onClick = {
+                        OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp), enabled = !ui.running, onClick = {
                             val c = java.util.Calendar.getInstance().apply { if (fromMs > 0) timeInMillis = fromMs }
                             android.app.DatePickerDialog(ctx, { _, y, m, d ->
                                 fromMs = java.util.Calendar.getInstance().apply { set(y, m, d, 0, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
                             }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
-                        }) { Text(if (fromMs > 0) "From: ${fmt.format(fromMs)}" else "From date") }
-                        OutlinedButton(modifier = Modifier.weight(1f), enabled = !ui.running, onClick = {
+                        }) { FitText(if (fromMs > 0) "From: ${fmt.format(fromMs)}" else "From date") }
+                        OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp), enabled = !ui.running, onClick = {
                             val c = java.util.Calendar.getInstance().apply { if (toMs > 0) timeInMillis = toMs }
                             android.app.DatePickerDialog(ctx, { _, y, m, d ->
                                 toMs = java.util.Calendar.getInstance().apply { set(y, m, d, 23, 59, 59); set(java.util.Calendar.MILLISECOND, 999) }.timeInMillis
                             }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
-                        }) { Text(if (toMs > 0) "To: ${fmt.format(toMs)}" else "To date") }
+                        }) { FitText(if (toMs > 0) "To: ${fmt.format(toMs)}" else "To date") }
                     }
                 }
             }

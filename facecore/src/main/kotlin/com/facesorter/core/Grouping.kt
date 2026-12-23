@@ -21,8 +21,7 @@ class FaceGrouper(private val minSim: Float) {
         var s = minSim
         for (g in groups) {
             val c = g.centroid
-            var v = 0f
-            for (i in 0 until 512) v += c[i] * emb[i]
+            val v = FaceEngine.dot(c, emb)
             if (v > s && g !in used) { s = v; found = g }
         }
         val g = found ?: FaceGroup().also { groups.add(it) }
